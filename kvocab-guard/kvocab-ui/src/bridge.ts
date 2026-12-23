@@ -1,87 +1,83 @@
-// bridge.ts — Tauri sidecar 통신 (개발 중에는 mock 데이터 반환)
-//
-// 실제 Tauri 빌드 시에는 @tauri-apps/plugin-shell 의 Command.sidecar 를 사용해
-// kvocab_core.cli_server 와 stdin/stdout JSON-RPC 통신한다.
-// 개발(Vite dev server) 환경에서는 window.__TAURI__ 가 없으므로 mock 을 반환한다.
-
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import type {
-  AnalyzeRequest,
-  AnalyzeResult,
-  AllowlistItem,
-  LevelInfo,
-  LessonInfo,
-  LexemeSearchResult,
+  AnalyzeRequest, AnalyzeResult, AllowlistItem, LevelInfo, LessonInfo, LexemeSearchResult,
 } from './types';
 
-// ---------------------------------------------------------------------------
-// JSON-RPC core (Tauri sidecar 연결 시 교체할 부분)
-// ---------------------------------------------------------------------------
-
-async function _rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
-  // TODO: 실 sidecar 연결
-  //   const cmd = Command.sidecar('kvocab-sidecar');
-  //   const child = await cmd.spawn();
-  //   child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
-  //   const line = await readLine(child.stdout);
-  //   return JSON.parse(line);
-
-  // 개발용 mock — 실제 Python 프로세스 없이 UI 개발
-  console.log('[bridge] RPC →', method, params);
-  throw new Error(`[bridge] not yet connected: ${method}`);
+export interface Catalog {
+  levels: LevelInfo[];
+  lessons: Record<string, LessonInfo[]>;
+}
+export interface Settings {
+  last_target_level: string;
+  last_target_lesson: string;
+  version: string;
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-export async function apiInit(dbPath?: string) {
-  return _rpc('init', { db_path: dbPath ?? null }) as Promise<{ seeded: boolean; lexeme_count: number }>;
+async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  if (isTauri()) return invoke<T>('kvocab_rpc', { method, params });
+  if (!import.meta.env.DEV) throw new Error('데스크톱 앱에서 열어 주세요.');
+  const response = await fetch('/_kvocab', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method, params }),
+  });
+  if (!response.ok) throw new Error('분석기에 연결할 수 없습니다.');
+  const reply = await response.json();
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.data;
 }
 
-export async function apiListLevels(): Promise<{ levels: LevelInfo[]; lessons: Record<string, LessonInfo[]> }> {
-  return _rpc('list_levels_and_lessons', {}) as Promise<{ levels: LevelInfo[]; lessons: Record<string, LessonInfo[]> }>;
+export type UpdateState = {
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  version: string;
+  received: number;
+  total: number;
+  error: string;
+  mode: 'installed' | 'portable' | 'dev';
+};
+
+export const updates = {
+  check: () => rpc<UpdateState>('update_check'),
+  status: () => rpc<UpdateState>('update_status'),
+  download: () => rpc<UpdateState>('update_download'),
+  install: () => rpc<UpdateState>('update_install'),
+  onExit: () => rpc<UpdateState>('update_on_exit'),
+};
+
+async function upload(file: File) {
+  if (file.size > 32 * 1024 * 1024) throw new Error('32MB 이하의 파일을 선택해 주세요.');
+  const content_base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('파일을 읽을 수 없습니다.'));
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+  return { filename: file.name, content_base64 };
 }
 
-export async function apiAnalyze(req: AnalyzeRequest): Promise<AnalyzeResult> {
-  return _rpc('analyze_text', { request_json: JSON.stringify(req) }) as Promise<AnalyzeResult>;
-}
+export const api = {
+  init: () => rpc<Settings>('init'),
+  reload: () => rpc<Settings>(isTauri() ? 'reload_engine' : 'init'),
+  catalog: () => rpc<Catalog>('list_levels_and_lessons'),
+  saveTarget: (level: string, lesson: string) => rpc('save_target', { level, lesson }),
+  analyze: (request: AnalyzeRequest) => rpc<AnalyzeResult>('analyze_text', {
+    request_json: JSON.stringify(request),
+  }),
+  search: (query: string, target_level: string, target_lesson: string) =>
+    rpc<LexemeSearchResult[]>('search_dictionary', { query, target_level, target_lesson }),
+  allowlist: () => rpc<AllowlistItem[]>('get_allowlist'),
+  add: (text: string, note?: string) => rpc('add_to_allowlist', {text, note}),
+  remove: (item_id: number) => rpc('remove_from_allowlist', {item_id}),
+  extract: async (file: File) => rpc<{text: string; message: string | null}>(
+    'extract_document_upload', await upload(file)),
+  import: async (file: File) => rpc<{stats: {imported_lexemes: number; warnings: string[]}}>(
+    'import_vocabulary_upload', await upload(file)),
+  seed: () => rpc('run_seed'),
+  counts: () => rpc<Record<string, number>>('get_db_counts'),
+};
 
-export async function apiSearchDict(
-  query: string,
-  targetLevel?: string,
-  targetLesson?: string,
-): Promise<LexemeSearchResult[]> {
-  return _rpc('search_dictionary', {
-    query,
-    target_level: targetLevel ?? '',
-    target_lesson: targetLesson ?? '',
-  }) as Promise<LexemeSearchResult[]>;
-}
-
-export async function apiGetAllowlist(): Promise<AllowlistItem[]> {
-  return _rpc('get_allowlist', {}) as Promise<AllowlistItem[]>;
-}
-
-export async function apiAddAllowlist(text: string, note?: string): Promise<{ id: number; text: string }> {
-  return _rpc('add_to_allowlist', { text, note: note ?? null }) as Promise<{ id: number; text: string }>;
-}
-
-export async function apiRemoveAllowlist(itemId: number): Promise<{ deleted_id: number }> {
-  return _rpc('remove_from_allowlist', { item_id: itemId }) as Promise<{ deleted_id: number }>;
-}
-
-export async function apiExtractFile(filePath: string): Promise<{ text: string; message: string | null; page_count: number }> {
-  return _rpc('extract_text_from_file', { file_path: filePath }) as Promise<{ text: string; message: string | null; page_count: number }>;
-}
-
-export async function apiGetCover(level: string): Promise<{ base64: string | null }> {
-  return _rpc('get_cover_base64', { level }) as Promise<{ base64: string | null }>;
-}
-
-export async function apiRunSeed(): Promise<{ stats: string }> {
-  return _rpc('run_seed', {}) as Promise<{ stats: string }>;
-}
-
-export async function apiGetDbCounts(): Promise<Record<string, number>> {
-  return _rpc('get_db_counts', {}) as Promise<Record<string, number>>;
+export function message(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  if (text.includes('unable to open database file')) return '어휘 데이터 파일을 열 수 없습니다. 저장 위치와 쓰기 권한을 확인하세요.';
+  if (text.includes('database is locked')) return '어휘 데이터를 다른 작업에서 사용하고 있습니다. 잠시 후 다시 연결해 주세요.';
+  return text.split('\n').find(line => line.trim() && !line.startsWith('(Background on this error')) || '다시 시도해 주세요.';
 }

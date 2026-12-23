@@ -1,107 +1,93 @@
-// DataPanel.tsx
-import { useState } from 'react';
-import Collapsible from './Collapsible';
-
-interface Counts {
-  lexemes?: number;
-  levels?: number;
-  lessons?: number;
-  allowlist?: number;
-}
+import {useEffect, useRef, useState} from 'react';
+import {api, message} from '../bridge';
+import type {UpdateControls} from '../useUpdates';
+import Icon from './Icon';
 
 interface Props {
-  counts: Counts;
-  onSeed: () => Promise<void>;
-  onImportXlsx: () => Promise<void>;
-  busy: boolean;
+  onChange: () => void;
+  setBusy: (value: boolean) => void;
+  version: string;
+  updater: UpdateControls;
 }
 
-function CountCard({ value, label, accent }: { value: number | undefined; label: string; accent?: string }) {
-  return (
-    <div className="stat-card" style={accent ? { '--accent': accent } as React.CSSProperties : {}}>
-      <div className="stat-value">{value !== undefined ? value.toLocaleString() : '—'}</div>
-      <div className="stat-label">{label}</div>
+export default function DataPanel({onChange, setBusy, version, updater}: Props) {
+  const [counts, setCounts] = useState<Record<string,number>>();
+  const [status, setStatus] = useState('');
+  const [loading, setLoading] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    api.counts().then(setCounts).catch(e => setStatus(message(e)));
+  }, []);
+
+  async function apply(file?: File) {
+    if (loading) return;
+    if (!file && !window.confirm('직접 가져온 어휘를 삭제하고 기본 교재 어휘로 되돌릴까요? 허용어는 유지됩니다.')) return;
+    setBusy(true);
+    setLoading(true);
+    setStatus('어휘 데이터를 불러오고 있어요.');
+    try {
+      if (file) {
+        const {stats} = await api.import(file);
+        setStatus('어휘 ' + stats.imported_lexemes + '개를 가져왔어요. ' + (stats.warnings?.join(' ') || ''));
+      } else {
+        await api.seed();
+        setStatus('기본 어휘로 복원했어요.');
+      }
+      onChange();
+      setCounts(await api.counts());
+    } catch (e) {setStatus(message(e));}
+    finally {setBusy(false);setLoading(false);}
+  }
+
+  const {state, check, install} = updater;
+  const dev = state.mode === 'dev';
+  const percent = state.total ? Math.floor(state.received * 100 / state.total) : 0;
+  const description = {
+    idle: dev ? '로컬 코드를 실행 중입니다. 배포 버전만 확인할 수 있어요.' : '새 버전을 자동으로 확인합니다.',
+    checking: '새 버전을 확인하고 있어요.',
+    current: dev ? '현재 코드보다 새로운 정식판이 없습니다.' : '최신 버전을 사용 중입니다.',
+    available: 'v' + state.version + (dev ? ' 정식판이 있습니다. 로컬 코드는 유지됩니다.' : ' 다운로드 준비 중'),
+    downloading: 'v' + state.version + ' 다운로드 중 · ' + percent + '%',
+    ready: 'v' + state.version + ' 준비 완료 · 앱을 닫을 때 설치됩니다.',
+    installing: '설치를 위해 앱을 종료하고 있어요.',
+    error: state.error,
+  }[state.phase];
+
+  return <section className="panel settings">
+    <div className="row"><h1>교재 데이터</h1>
+      {counts && <span>교재 {counts.levels}권 · 단원 {counts.lessons}개 · 어휘 {counts.lexemes.toLocaleString()}개</span>}
     </div>
-  );
-}
-
-export default function DataPanel({ counts, onSeed, onImportXlsx, busy }: Props) {
-  const [seeding, setSeeding] = useState(false);
-  const [importing, setImporting] = useState(false);
-
-  const handleSeed = async () => {
-    if (!window.confirm(
-      'DB를 초기화하고 기본 어휘 데이터(seed)를 다시 불러옵니다.\n' +
-      '사용자가 추가한 허용어는 보존됩니다.\n' +
-      'XLSX import 어휘는 삭제됩니다.\n\n계속하시겠습니까?',
-    )) return;
-    setSeeding(true);
-    try {
-      await onSeed();
-    } finally {
-      setSeeding(false);
-    }
-  };
-
-  const handleImport = async () => {
-    setImporting(true);
-    try {
-      await onImportXlsx();
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  return (
-    <div className="panel-stack page-enter">
-      <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-        <CountCard value={counts.lexemes} label="전체 어휘" accent="var(--accent)" />
-        <CountCard value={counts.levels} label="레벨 수" accent="var(--green)" />
-        <CountCard value={counts.lessons} label="단원 수" accent="var(--cyan)" />
-        <CountCard value={counts.allowlist} label="사용자 허용어" accent="var(--amber)" />
+    <div className="scroll">
+      <div className="setting">
+        <Icon name="folder" size={22}/>
+        <div><h2>어휘 추가</h2><p>기본 어휘 목록과 같은 형식의 엑셀 파일을 선택하세요.</p></div>
+        <input type="file" accept=".xlsx" hidden ref={picker} onChange={e => {
+          const file = e.target.files?.[0];
+          if (file) void apply(file);
+          e.target.value = '';
+        }}/>
+        <button disabled={loading} className="outline" onClick={() => picker.current?.click()}>XLSX 가져오기</button>
       </div>
-
-      <div className="result-groups">
-        <Collapsible light defaultOpen title="데이터베이스">
-          <div style={{ padding: '4px 16px 16px' }}>
-            <div className="data-actions">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={busy || seeding || importing}
-                onClick={handleSeed}
-              >
-                {seeding
-                  ? <><span className="spinner dark" /> 초기화 중…</>
-                  : 'DB 초기화 (Seed)'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={busy || seeding || importing}
-                onClick={handleImport}
-              >
-                {importing
-                  ? <><span className="spinner dark" /> 가져오는 중…</>
-                  : 'XLSX 가져오기'}
-              </button>
-            </div>
-            <p className="data-note">
-              · <strong>DB 초기화</strong>: 앱 내장 어휘 데이터를 새로 불러옵니다. 허용어는 보존됩니다.<br />
-              · <strong>XLSX 가져오기</strong>: 사용자 정의 어휘 파일(.xlsx)을 추가로 불러옵니다.
-            </p>
-          </div>
-        </Collapsible>
-
-        <Collapsible light defaultOpen={false} title="정보">
-          <div style={{ padding: '4px 16px 16px' }}>
-            <p className="data-note">
-              공식 Glossary는 seed XLSX에서 관리됩니다.
-              스터디 커스텀 어휘 레이어는 이후 버전에서 추가될 예정입니다.
-            </p>
-          </div>
-        </Collapsible>
+      <div className="setting">
+        <Icon name="data" size={22}/>
+        <div><h2>기본 데이터 복원</h2><p>직접 가져온 어휘는 삭제되고 허용어는 유지됩니다.</p></div>
+        <button disabled={loading} className="outline" onClick={() => apply()}>기본 어휘로 복원</button>
+      </div>
+      {status && <p role="status">{status}</p>}
+      <div className="setting">
+        <Icon name="download" size={22}/>
+        <div>
+          <h2>{document.title} <span>v{version} · {dev ? '개발용' : state.mode === 'portable' ? '포터블' : '설치형'}</span></h2>
+          <p role="status">{description}</p>
+          {state.phase === 'downloading' && <progress aria-label="새 버전 다운로드" max="100" value={percent}/>}
+        </div>
+        {state.phase === 'ready'
+          ? <button className="solid" disabled={loading} onClick={() => {
+            if (window.confirm('지금 업데이트를 설치하고 다시 시작할까요? 작성 중인 지문은 저장되지 않습니다.')) void install();
+          }}><Icon name="download"/>지금 설치하고 다시 시작</button>
+          : <button className="outline" disabled={loading || ['checking','downloading','installing'].includes(state.phase)}
+            onClick={check}><Icon name="refresh"/>{state.phase === 'error' ? '다시 확인' : '새 버전 확인'}</button>}
       </div>
     </div>
-  );
+  </section>;
 }

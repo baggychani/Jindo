@@ -1,362 +1,231 @@
-// AnalyzePanel.tsx — text input + collapsible result groups
-import { useState, useCallback, useMemo } from 'react';
-import type { AnalyzeResult, Issue, FilterKey } from '../types';
-import Collapsible from './Collapsible';
-
-function VerdictBadge({ status }: { status: Issue['status'] }) {
-  const map: Record<string, { cls: string; text: string }> = {
-    before_introduced: { cls: 'badge-early', text: '아직 이름' },
-    unknown: { cls: 'badge-unknown', text: '교재에 없음' },
-    allowed: { cls: 'badge-ok', text: '사용 가능' },
-    custom_allowed: { cls: 'badge-custom', text: '허용어' },
-  };
-  const info = map[status] ?? { cls: 'badge-ok', text: status };
-  return <span className={`badge ${info.cls}`}>{info.text}</span>;
-}
-
-function StatCard({
-  value, label, accent,
-}: { value: string; label: string; accent?: string }) {
-  return (
-    <div className="stat-card" style={accent ? { '--accent': accent } as React.CSSProperties : {}}>
-      <div className="stat-value">{value}</div>
-      <div className="stat-label">{label}</div>
-    </div>
-  );
-}
-
-const FILTERS: { key: FilterKey; label: string; dot?: string }[] = [
-  { key: 'all', label: '전체' },
-  { key: 'before_introduced', label: '아직 이름', dot: 'var(--red)' },
-  { key: 'unknown', label: '교재에 없음', dot: 'var(--amber)' },
-  { key: 'allowed', label: '사용 가능', dot: 'var(--green)' },
-];
-
-const STATUS_ORDER: Record<string, number> = {
-  before_introduced: 0, unknown: 1, custom_allowed: 2, allowed: 3,
-};
-
-function sortIssues(issues: Issue[]) {
-  return [...issues].sort((a, b) => {
-    const oa = STATUS_ORDER[a.status] ?? 99;
-    const ob = STATUS_ORDER[b.status] ?? 99;
-    if (oa !== ob) return oa - ob;
-    return a.start - b.start;
-  });
-}
-
-function displaySurface(issue: Issue) {
-  return issue.lemma && issue.lemma !== issue.surface
-    ? `${issue.surface}(${issue.lemma})`
-    : issue.surface;
-}
-
-function IssueTable({
-  issues,
-  selected,
-  onSelect,
-}: {
-  issues: Issue[];
-  selected: Issue | null;
-  onSelect: (issue: Issue) => void;
-}) {
-  if (issues.length === 0) return null;
-  return (
-    <div className="table-wrap">
-      <table className="results-table">
-        <thead>
-          <tr>
-            <th>표현</th>
-            <th>원형</th>
-            <th>판정</th>
-            <th>첫 등장</th>
-            <th>문장</th>
-          </tr>
-        </thead>
-        <tbody>
-          {issues.map((issue, i) => (
-            <tr
-              key={`${issue.start}-${issue.end}-${issue.status}-${i}`}
-              className={selected === issue ? 'selected' : ''}
-              onClick={() => onSelect(issue)}
-            >
-              <td className="col-surface">{issue.surface}</td>
-              <td className="col-lemma">
-                {issue.equivalent_lemma
-                  ? <>{issue.lemma} <span style={{ color: 'var(--ct-text3)', fontSize: 11 }}>→ {issue.equivalent_lemma}</span></>
-                  : issue.lemma}
-              </td>
-              <td><VerdictBadge status={issue.status} /></td>
-              <td className="col-first">
-                {issue.first_level && issue.first_lesson
-                  ? `${issue.first_level} ${issue.first_lesson}`
-                  : '—'}
-              </td>
-              <td className="col-sent" title={issue.sentence}>{issue.sentence}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+import {useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {api, message} from '../bridge';
+import type {AnalyzeResult, Issue} from '../types';
+import {groupIssues, labels, spans} from '../review';
+import Icon from './Icon';
 
 interface Props {
-  onAnalyze: (text: string) => Promise<AnalyzeResult | null>;
-  onAllow: (issue: Issue) => void;
-  targetLevel: string;
-  targetLesson: string;
-  busy: boolean;
+  level: string;
+  lesson: string;
+  morph: boolean;
+  revision: number;
+  setBusy: (value: boolean) => void;
+  onLookup: (lemma: string) => void;
 }
 
-export default function AnalyzePanel({ onAnalyze, onAllow, targetLevel, targetLesson, busy }: Props) {
+const sample = '어제 친구와 같이 시장에 갔어요.\n시장에서 과일을 사고 떡볶이를 먹었어요.\n\n오늘은 감기에 걸려서 학교에 안 갔어요.\n제 친구도 감기에 걸렸어요.';
+type Filter = 'review' | 'before_introduced' | 'unknown' | 'learned';
+
+function overlay(text: string, issues: Issue[], selected?: Issue) {
+  const parts = [];
+  let cursor = 0;
+  const marks = selected && !issues.includes(selected) ? [...issues, selected] : issues;
+  for (const {start, end, issue} of spans(text, marks, selected)) {
+    if (start < cursor) continue;
+    parts.push(text.slice(cursor, start));
+    parts.push(<mark key={start} className={issue.status} data-active={issue === selected}>
+      {text.slice(start,end)}
+    </mark>);
+    cursor = end;
+  }
+  parts.push(text.slice(cursor) + '\n');
+  return parts;
+}
+
+export default function AnalyzePanel({level, lesson, morph, revision, setBusy, onLookup}: Props) {
   const [text, setText] = useState('');
+  const [fileName, setFileName] = useState('');
   const [result, setResult] = useState<AnalyzeResult | null>(null);
-  const [filter, setFilter] = useState<FilterKey>('all');
-  const [selected, setSelected] = useState<Issue | null>(null);
-  const [running, setRunning] = useState(false);
+  const [filter, setFilter] = useState<Filter>('review');
+  const [selected, select] = useState<Issue>();
+  const [pending, setPending] = useState('');
+  const [notice, setNotice] = useState('');
+  const mirror = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const groups = useMemo(() => result ? groupIssues(result) : [], [result]);
+  const early = groups.filter(g => g.status === 'before_introduced');
+  const unknown = groups.filter(g => g.status === 'unknown');
+  const learned = groups.filter(g => g.status === 'allowed' || g.status === 'custom_allowed');
+  const filters = [
+    ['review', '검토', [...early, ...unknown]], ['before_introduced', '미학습', early],
+    ['unknown', '교재 미확인', unknown], ['learned', '사용 가능', learned],
+  ] as const;
+  const shown = filters.find(f => f[0] === filter)![2];
+  const highlighted = useMemo(() => result && overlay(text, result.issues, selected), [text, result, selected]);
 
-  const handleAnalyze = useCallback(async () => {
-    if (!text.trim() || running) return;
-    setRunning(true);
-    setSelected(null);
-    try {
-      const r = await onAnalyze(text);
-      setResult(r);
-      setFilter('all');
-    } finally {
-      setRunning(false);
-    }
-  }, [text, running, onAnalyze]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') handleAnalyze();
-  };
-
-  const handleClear = () => {
-    setText('');
+  function reset() {
     setResult(null);
-    setSelected(null);
-  };
+    select(undefined);
+    setNotice('');
+  }
+  useLayoutEffect(reset, [level, lesson, morph, revision]);
+  useLayoutEffect(() => {
+    const box = editor.current!;
+    const layer = mirror.current!;
+    const active = layer.querySelector<HTMLElement>('mark[data-active="true"]');
+    if (active) box.scrollTop = active.offsetTop - box.clientHeight / 2;
+    layer.scrollTop = box.scrollTop;
+  }, [highlighted]);
 
-  const allIssues = useMemo(() => {
-    if (!result) return [];
-    return sortIssues([
-      ...result.issues,
-      ...result.allowed.filter((a) =>
-        !result.issues.some((i) => i.start === a.start && i.end === a.end && i.status === a.status),
-      ),
-    ]);
-  }, [result]);
+  async function run(label: string, fn: () => Promise<void>) {
+    if (pending) return;
+    setPending(label);
+    setBusy(true);
+    setNotice('');
+    try { await fn(); }
+    catch (e) { setNotice(message(e)); }
+    finally { setBusy(false); setPending(''); }
+  }
 
-  const filtered = filter === 'all'
-    ? allIssues
-    : allIssues.filter((i) => i.status === filter);
+  async function analyze() {
+    reset();
+    const next = await api.analyze({text, target_level: level, target_lesson: lesson, use_morph: morph});
+    setResult(next);
+    setFilter('review');
+  }
 
-  const groups = useMemo(() => ({
-    early: allIssues.filter((i) => i.status === 'before_introduced'),
-    unknown: allIssues.filter((i) => i.status === 'unknown'),
-    allowed: allIssues.filter((i) => i.status === 'allowed' || i.status === 'custom_allowed'),
-  }), [allIssues]);
+  function check() {
+    if (text.trim()) void run('검사 중…', analyze);
+  }
 
-  const s = result?.summary;
+  function replace(value: string, name = '') {
+    setText(value);
+    setFileName(name);
+    reset();
+    editor.current?.focus();
+  }
 
-  const onSelect = (issue: Issue) => {
-    setSelected((prev) => (prev === issue ? null : issue));
-  };
+  function open(file?: File) {
+    if (!file || (text && !window.confirm('지금 편집 중인 지문을 파일 내용으로 바꿀까요?'))) return;
+    void run('읽는 중…', async () => {
+      const doc = await api.extract(file);
+      if (!doc.text.trim()) throw new Error(doc.message || '문서에서 글을 찾지 못했어요.');
+      replace(doc.text.replace(/\r\n?/g, '\n'), file.name);
+      if (doc.message) setNotice(doc.message);
+    });
+  }
 
-  return (
-    <div className="panel-stack page-enter">
-      <div className="card">
-        <div className="card-head">
-          <span className="card-title">텍스트 입력</span>
-          <span className="card-hint">Ctrl+Enter 로 검사</span>
-        </div>
-        <div className="card-body">
-          <textarea
-            className="text-area"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="검사할 한국어 텍스트를 붙여넣으세요…"
-            disabled={running}
-          />
-          <div className="action-row">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={running}
-              onClick={() => alert('파일 열기 — Tauri API 연결 후 사용 가능')}
-            >
-              파일 열기
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!text && !result}
-              onClick={handleClear}
-            >
-              지우기
-            </button>
-            <div className="spacer" />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!text.trim() || running || busy}
-              onClick={handleAnalyze}
-            >
-              {running ? <><span className="spinner" /> 검사 중…</> : '텍스트 검사'}
-            </button>
-          </div>
-        </div>
+  function allow(issue: Issue) {
+    if (!window.confirm('‘' + issue.lemma + '’을 모든 지문에서 허용할까요? 허용어 메뉴에서 취소할 수 있어요.')) return;
+    void run('반영 중…', async () => {
+      await api.add(issue.lemma, level + ' ' + lesson + ' · ' + issue.surface);
+      await analyze();
+    });
+  }
+
+  async function copy(value: string) {
+    try { await navigator.clipboard.writeText(value); setNotice('클립보드에 복사했어요.'); }
+    catch { setNotice('복사할 수 없어요. 텍스트를 선택하고 Ctrl+C를 눌러 주세요.'); }
+  }
+
+  return <>
+    <section className="sheet">
+      <div className="tools">
+        <h1><Icon name="file" size={20}/>{fileName || '지문'}</h1>
+        <input type="file" accept=".txt,.docx,.pdf,.hwp,.hwpx" hidden ref={picker}
+          onChange={e => {open(e.target.files?.[0]);e.target.value='';}} />
+        <button onClick={() => picker.current?.click()} disabled={!!pending}><Icon name="folder"/>파일 열기</button>
+        {text ? <>
+          <button onClick={() => copy(text)} title="지문 복사" aria-label="지문 복사"><Icon name="copy"/></button>
+          <button disabled={!!pending} title="지문 지우기" aria-label="지문 지우기"
+            onClick={() => {if (window.confirm('입력한 지문과 검사 결과를 지울까요?')) replace('');}}>
+            <Icon name="trash"/>
+          </button>
+        </> : <button onClick={() => replace(sample)} disabled={!!pending}><Icon name="sample"/>예문 넣기</button>}
       </div>
-
-      {!result && !running && (
-        <div className="card">
-          <div className="empty-state">
-            <div className="empty-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-              </svg>
-            </div>
-            <div className="empty-text">검사할 텍스트를 입력하세요</div>
-            <div className="empty-sub">목표 단원: {targetLevel} {targetLesson}</div>
-          </div>
+      <div className="writing">
+        <div className="mirror" aria-hidden="true" ref={mirror}>{highlighted}</div>
+        <textarea ref={editor} aria-label="검사할 지문" value={text} readOnly={!!pending}
+          spellCheck={false} placeholder="검사할 문장이나 지문을 붙여넣으세요."
+          onScroll={e => {mirror.current!.scrollTop = e.currentTarget.scrollTop;}}
+          onKeyDown={e => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              check();
+            }
+          }}
+          onChange={e => {setText(e.target.value); reset();}}/>
+      </div>
+      {notice && <div className="notice" role="status">{notice}
+        <button aria-label="닫기" onClick={() => setNotice('')}><Icon name="close"/></button>
+      </div>}
+      <div className="foot">
+        <span>{Array.from(text).length.toLocaleString()}자</span>
+        <kbd>Ctrl + Enter</kbd>
+        <button className="solid" onClick={check} disabled={!text.trim() || !!pending}>
+          {pending ? <span className="spinner"/> : <Icon name="search" size={18}/>}
+          {pending || (result ? '다시 검사' : '어휘 검사')}
+        </button>
+      </div>
+    </section>
+    <section className="review" aria-label="검사 결과">
+      <div className="tools">
+        <h2>검사 결과</h2>
+        {result && <span className="summary" role="status">검토할 표현 {early.length + unknown.length}개 · 총 {result.summary.issue_count}회</span>}
+      </div>
+      {!result ? <div className="waiting">
+        {pending ? <span className="spinner"/> : <svg viewBox="0 0 120 104" width="114" fill="none" aria-hidden="true">
+          <rect x="15" y="19" width="60" height="74" rx="9" transform="rotate(-12 15 19)" fill="var(--gold)"/>
+          <rect x="30" y="9" width="62" height="78" rx="9" fill="white" stroke="#a0b7ec" strokeWidth="2"/>
+          <path d="M43 27H78M43 39H70M43 51H56M43 63H53" stroke="#b5c8f6" strokeWidth="4" strokeLinecap="round"/>
+          <path d="M90 79L105 94" stroke="var(--blue-ink)" strokeWidth="8" strokeLinecap="round"/>
+          <circle cx="78" cy="66" r="20" fill="var(--blue-wash)" stroke="var(--blue)" strokeWidth="5"/>
+          <path d="M69 66l6 6 11-12" stroke="var(--blue)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>}
+        <h3>{pending || '어떤 표현을 아직 안 배웠을까요?'}</h3>
+        {!pending && <p>검사하면 뒤 단원에 나오는 표현과<br/>교재 목록에 없는 표현을 따로 보여드려요.</p>}
+      </div> : <>
+        <div className="filters">
+          {filters.map(([key,label,rows]) => <button key={key} aria-pressed={key === filter}
+            onClick={() => {setFilter(key);select(undefined);}}>
+            {label} <span>{rows.length}</span>
+          </button>)}
         </div>
-      )}
-
-      {result && s && (
-        <>
-          <div className="stats-grid">
-            <StatCard value={s.target_display} label="목표 단원" accent="var(--accent)" />
-            <StatCard
-              value={String(s.issue_count)}
-              label="경고 단어"
-              accent={s.issue_count > 0 ? 'var(--ct-text)' : 'var(--green)'}
-            />
-            <StatCard value={String(s.before_introduced_count)} label="아직 이름" accent="var(--red)" />
-            <StatCard value={String(s.unknown_count)} label="교재에 없음" accent="var(--amber)" />
-            <StatCard value={s.max_known_display || '—'} label="확인된 최고 단원" />
-          </div>
-
-          <div className="result-groups">
-            <Collapsible
-              light
-              defaultOpen={groups.early.length > 0}
-              title={
-                <>
-                  <span className="group-dot" style={{ background: 'var(--red)' }} />
-                  아직 이름
-                  <span className="group-count">{groups.early.length}</span>
-                </>
-              }
-            >
-              <IssueTable issues={groups.early} selected={selected} onSelect={onSelect} />
-              {groups.early.length === 0 && (
-                <div className="empty-state" style={{ padding: '20px' }}>
-                  <div className="empty-text" style={{ fontSize: 13 }}>해당 항목 없음</div>
-                </div>
-              )}
-            </Collapsible>
-
-            <Collapsible
-              light
-              defaultOpen={groups.unknown.length > 0}
-              title={
-                <>
-                  <span className="group-dot" style={{ background: 'var(--amber)' }} />
-                  교재에 없음
-                  <span className="group-count">{groups.unknown.length}</span>
-                </>
-              }
-            >
-              <IssueTable issues={groups.unknown} selected={selected} onSelect={onSelect} />
-              {groups.unknown.length === 0 && (
-                <div className="empty-state" style={{ padding: '20px' }}>
-                  <div className="empty-text" style={{ fontSize: 13 }}>해당 항목 없음</div>
-                </div>
-              )}
-            </Collapsible>
-
-            <Collapsible
-              light
-              defaultOpen={false}
-              title={
-                <>
-                  <span className="group-dot" style={{ background: 'var(--green)' }} />
-                  사용 가능
-                  <span className="group-count">{groups.allowed.length}</span>
-                </>
-              }
-            >
-              <IssueTable issues={groups.allowed} selected={selected} onSelect={onSelect} />
-            </Collapsible>
-          </div>
-
-          <div className="card">
-            <div className="card-head" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div className="filter-row">
-                {FILTERS.map(({ key, label, dot }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`chip${filter === key ? ' active' : ''}`}
-                    onClick={() => setFilter(key)}
-                  >
-                    {dot && <span className="chip-dot" style={{ background: dot }} />}
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <span className="count-badge">필터 · {filtered.length}개</span>
-            </div>
-            {s.issue_count === 0 && filter === 'all' ? (
-              <div className="empty-state" style={{ padding: '28px 20px' }}>
-                <div className="empty-text" style={{ color: 'var(--green)', fontWeight: 600 }}>
-                  {s.target_display} 기준 경고 없음
-                </div>
-              </div>
-            ) : (
-              <IssueTable issues={filtered} selected={selected} onSelect={onSelect} />
-            )}
-          </div>
-
-          <div className="selection-bar">
-            <div>
-              <div className="sel-hint">선택한 표현</div>
-              <div className="sel-word">{selected ? displaySurface(selected) : '—'}</div>
-            </div>
-            <div className="sel-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!selected || selected.status === 'allowed' || selected.status === 'custom_allowed'}
-                onClick={() => selected && onAllow(selected)}
-                style={{ fontSize: 12, padding: '7px 14px' }}
-              >
-                허용어 추가
+        <div className="issue-list">
+          {!shown.length && <div className="waiting"><Icon name="check" size={32}/>
+            <h3>{filter === 'review' ? '검토할 표현이 없어요.' : '해당하는 표현이 없어요.'}</h3>
+          </div>}
+          {shown.map(({key,items,status}) => {
+            const index = selected ? items.indexOf(selected) : -1;
+            const active = index !== -1;
+            const item = items[active ? index : 0];
+            return <article className={'issue ' + status} key={key} data-open={active}>
+              <button className="issue-row" aria-expanded={active} onClick={() => select(active ? undefined : item)}>
+                <span className="word">{item.lemma || item.surface}
+                  {items.length > 1 && <small>{items.length}회</small>}
+                  <span className="location">{item.first_level
+                    ? [item.first_level, item.first_lesson, item.first_page && '· ' + item.first_page + '쪽'].filter(Boolean).join(' ')
+                    : item.reason}</span>
+                </span>
+                <span className="verdict">{labels[status]}</span>
+                <Icon name="down"/>
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!selected}
-                onClick={() => selected && navigator.clipboard.writeText(displaySurface(selected))}
-              >
-                복사
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!selected?.sentence}
-                onClick={() => selected?.sentence && navigator.clipboard.writeText(selected.sentence)}
-              >
-                문장 복사
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
+              {active && <div className="detail">
+                {item.equivalent_lemma && <p>같은 표현 · {item.equivalent_lemma}</p>}
+                <div className="example">
+                  <span>{item.sentence}</span>
+                  {items.length > 1 && <div className="pager">
+                    <button aria-label="이전 위치" disabled={!index} onClick={() => select(items[index-1])}><Icon name="back"/></button>
+                    {index+1}/{items.length}
+                    <button aria-label="다음 위치" disabled={index+1===items.length} onClick={() => select(items[index+1])}><Icon name="next"/></button>
+                  </div>}
+                </div>
+                <div className="links">
+                  <button onClick={() => onLookup(item.lemma)}><Icon name="book"/>사전</button>
+                  <button onClick={() => copy(item.surface)} title="표현 복사"><Icon name="copy"/>표현</button>
+                  <button onClick={() => copy(item.sentence)} title="문장 복사"><Icon name="copy"/>문장</button>
+                  {(status === 'unknown' || status === 'before_introduced') &&
+                    <button disabled={!!pending} onClick={() => allow(item)}><Icon name="bookmark"/>항상 허용</button>}
+                </div>
+              </div>}
+            </article>;
+          })}
+        </div>
+        <div className="review-note"><Icon name="info" size={16}/>
+          {result.summary.max_known_display ? '가장 늦게 나오는 표현 · ' + result.summary.max_known_display : '표현을 선택하면 지문에서 위치를 보여요.'}
+        </div>
+      </>}
+    </section>
+  </>;
 }
