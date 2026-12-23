@@ -15,7 +15,8 @@ __pycache__/
 .codex_tmp/
 kvocab-guard/build/
 kvocab-guard/dist/
-kvocab-guard/KVocabGuardPreview.spec
+kvocab-guard/release/*.exe
+kvocab-guard/KVocabGuard-windows-x64-portable-*.zip
 
 # IDE
 .vscode/

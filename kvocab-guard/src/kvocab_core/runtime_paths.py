@@ -59,19 +59,6 @@ def repo_root() -> Path:
     return bundle_root().parent
 
 
-def configure_frozen_dll_paths() -> None:
-    """Windows PyInstaller: PySide6 DLL 검색 경로 등록."""
-    if not is_frozen() or not hasattr(os, "add_dll_directory"):
-        return
-    meipass = getattr(sys, "_MEIPASS", None)
-    if not meipass:
-        return
-    for sub in ("PySide6", "shiboken6"):
-        dll_dir = os.path.join(meipass, sub)
-        if os.path.isdir(dll_dir):
-            os.add_dll_directory(dll_dir)
-
-
 def crash_log_path() -> Path:
     if is_frozen():
         return writable_data_dir() / "KVocabGuard-crash.log"

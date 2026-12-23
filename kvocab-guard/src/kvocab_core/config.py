@@ -12,7 +12,7 @@ from kvocab_core.runtime_paths import (
 # App info & update
 # =============================================================================
 APP_VERSION = "1.0.0"
-APP_TITLE = "한국어교육 단어 레벨 검사기"
+APP_TITLE = "진도 - 한국어교육 단어 레벨 검사기"
 APP_INTERNAL_NAME = "KVocabGuard"  # exe·AppData·User-Agent 등 내부 식별자
 
 GITHUB_OWNER = "baggychani"

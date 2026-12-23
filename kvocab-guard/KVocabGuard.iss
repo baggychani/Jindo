@@ -1,4 +1,4 @@
-#define MyAppName "한국어교육 단어 레벨 검사기"
+#define MyAppName "진도 - 한국어교육 단어 레벨 검사기"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "Bae Gichan"
 #define MyAppExeName "KVocabGuard.exe"
@@ -13,7 +13,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={autopf}\진도
 UninstallDisplayIcon={app}\{#MyAppExeName}
 InfoAfterFile=release\complete.txt
 ArchitecturesAllowed=x64compatible
@@ -26,7 +26,7 @@ SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
 CloseApplications=yes
-CloseApplicationsFilter=KVocabGuard.exe
+CloseApplicationsFilter=KVocabGuard.exe,kvocab-sidecar.exe
 RestartApplications=no
 
 [Languages]
@@ -37,7 +37,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#MyBuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyBuildDir}\KVocabUpdate.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyBuildDir}\engine\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[INI]
+Filename: "{app}\installed.marker"; Section: "KVocabGuard"; Key: "Version"; String: "{#MyAppVersion}"
+
+[UninstallDelete]
+Type: files; Name: "{app}\installed.marker"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

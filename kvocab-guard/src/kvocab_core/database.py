@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import URL, create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from kvocab_core.config import DEFAULT_DB_PATH
@@ -23,7 +23,8 @@ def get_engine(db_path: Path | str | None = None):
     path = Path(db_path) if db_path else DEFAULT_DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
-        f"sqlite:///{path}",
+        # A Windows extended path contains a literal '?' that is not a URL query.
+        URL.create("sqlite", database=str(path)),
         echo=False,
         connect_args={"timeout": 30},
     )

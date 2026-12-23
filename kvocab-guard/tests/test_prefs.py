@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from kvocab_desktop import prefs
 
 
@@ -23,3 +25,15 @@ def test_load_prefs_rejects_non_object_json(tmp_path, monkeypatch) -> None:
     (tmp_path / "prefs.json").write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
 
     assert prefs.load_prefs() == {}
+
+
+def test_save_failure_keeps_original_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("KVOCAB_DATA_DIR", str(tmp_path))
+    original = {"last_target_level": "1A", "note": "봄 학기"}
+    prefs.save_prefs(original)
+
+    with pytest.raises(TypeError):
+        prefs.save_prefs({"last_target_level": "2B", "invalid": object()})
+
+    assert prefs.load_prefs() == original
+    assert list(tmp_path.iterdir()) == [tmp_path / "prefs.json"]

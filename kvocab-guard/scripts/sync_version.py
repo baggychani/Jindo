@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ CONFIG_PATH = ROOT / "src" / "kvocab_core" / "config.py"
 PYPROJECT_PATH = ROOT / "pyproject.toml"
 INFO_PATH = ROOT / "release" / "info.txt"
 ISS_PATH = ROOT / "KVocabGuard.iss"
+TAURI_PATH = ROOT / "kvocab-ui" / "src-tauri" / "tauri.conf.json"
 
 _VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
 _PYPROJECT_VERSION_RE = re.compile(r'^(version\s*=\s*")[^"]+(")', re.MULTILINE)
@@ -52,15 +54,14 @@ def write_config_version(version: str) -> None:
 
 
 def parse_version_tuple(version: str) -> tuple[int, int, int, int]:
-    parts = version.strip().split(".")
-    if not parts or not all(p.isdigit() for p in parts):
-        _fail(f"버전 형식이 올바르지 않습니다: {version!r}")
-    nums = [int(p) for p in parts]
-    while len(nums) < 4:
-        nums.append(0)
-    if len(nums) > 4:
-        _fail(f"버전은 최대 4자리까지 지원합니다: {version!r}")
-    return nums[0], nums[1], nums[2], nums[3]
+    # Tauri expects a semantic version. Each Windows file-version field is a WORD.
+    parts = version.split(".")
+    if len(parts) != 3 or any(not re.fullmatch(r"0|[1-9][0-9]{0,4}", p) for p in parts):
+        _fail(f"배포 버전은 1.0.0과 같이 세 숫자로 입력하세요. 입력값은 {version!r}입니다.")
+    major, minor, patch = map(int, parts)
+    if max(major, minor, patch) > 65535:
+        _fail("버전의 각 숫자는 65535 이하여야 합니다.")
+    return major, minor, patch, 0
 
 
 def render_info_txt(version: str) -> str:
@@ -82,12 +83,12 @@ def render_info_txt(version: str) -> str:
       StringTable(
         '041204b0',
         [StringStruct('CompanyName', 'Bae Gichan'),
-        StringStruct('FileDescription', '한국어교육 단어 레벨 검사기'),
+        StringStruct('FileDescription', '진도 - 한국어교육 단어 레벨 검사기 분석 엔진'),
         StringStruct('FileVersion', '{version}'),
-        StringStruct('InternalName', 'KVocabGuard'),
+        StringStruct('InternalName', 'kvocab-sidecar'),
         StringStruct('LegalCopyright', 'Copyright (c) 2026 Bae Gichan'),
-        StringStruct('OriginalFilename', 'KVocabGuard.exe'),
-        StringStruct('ProductName', '한국어교육 단어 레벨 검사기'),
+        StringStruct('OriginalFilename', 'kvocab-sidecar.exe'),
+        StringStruct('ProductName', '진도 - 한국어교육 단어 레벨 검사기'),
         StringStruct('ProductVersion', '{version}')])
       ]),
     VarFileInfo([VarStruct('Translation', [1042, 1200])])
@@ -108,6 +109,12 @@ def sync_pyproject(version: str) -> None:
 def sync_info_txt(version: str) -> None:
     INFO_PATH.parent.mkdir(parents=True, exist_ok=True)
     INFO_PATH.write_text(render_info_txt(version), encoding="utf-8")
+
+
+def sync_tauri(version: str) -> None:
+    config = json.loads(TAURI_PATH.read_text(encoding="utf-8"))
+    config["version"] = version
+    TAURI_PATH.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def sync_iss(version: str) -> None:
@@ -144,20 +151,27 @@ def read_info_version() -> str:
 
 
 def sync_all(version: str) -> None:
-    write_config_version(version)
+    parse_version_tuple(version)
+    if version != read_config_version():
+        write_config_version(version)
     sync_pyproject(version)
     sync_info_txt(version)
     sync_iss(version)
-    print(f"sync_version: {version} → config.py, pyproject.toml, release/info.txt, KVocabGuard.iss")
+    sync_tauri(version)
+    print(
+        f"sync_version: {version} → config.py, pyproject.toml, release/info.txt, KVocabGuard.iss, tauri.conf.json"
+    )
 
 
 def check_all() -> None:
     expected = read_config_version()
+    parse_version_tuple(expected)
     versions = {
         "config.py": expected,
         "pyproject.toml": read_pyproject_version(),
         "release/info.txt": read_info_version(),
         "KVocabGuard.iss": read_iss_version(),
+        "tauri.conf.json": json.loads(TAURI_PATH.read_text(encoding="utf-8")).get("version"),
     }
     bad = {k: v for k, v in versions.items() if v != expected}
     if bad:
@@ -170,7 +184,7 @@ def check_all() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="KVocab Guard 배포 버전 동기화")
+    parser = argparse.ArgumentParser(description="진도 - 한국어교육 단어 레벨 검사기 배포 버전 동기화")
     parser.add_argument("--set", metavar="VERSION", help="버전 일괄 설정")
     parser.add_argument("--check", action="store_true", help="일치 여부만 검사")
     args = parser.parse_args()
@@ -178,15 +192,7 @@ def main() -> None:
     if args.check:
         check_all()
         return
-    if args.set:
-        sync_all(args.set.strip())
-        return
-
-    version = read_config_version()
-    sync_pyproject(version)
-    sync_info_txt(version)
-    sync_iss(version)
-    print(f"sync_version: config.APP_VERSION={version} → pyproject.toml, release/info.txt, KVocabGuard.iss")
+    sync_all(args.set.strip() if args.set is not None else read_config_version())
 
 
 if __name__ == "__main__":

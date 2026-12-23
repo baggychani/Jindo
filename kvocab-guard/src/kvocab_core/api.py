@@ -1,15 +1,19 @@
-"""kvocab_core public API — Tauri sidecar 및 CLI 진입점용.
-
-모든 함수는 ``str`` (JSON) 을 받아 ``str`` (JSON) 을 반환한다.
-UI 레이어나 PySide6 에 대한 의존이 전혀 없어야 한다.
-"""
+"""데스크톱 앱과 CLI가 공유하는 JSON 응답 API."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
-import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+from zipfile import BadZipFile
+
+from sqlalchemy import text
 
 from kvocab_core.allowlist import (
     add_allowlist_item,
@@ -19,28 +23,29 @@ from kvocab_core.allowlist import (
     list_allowlist,
 )
 from kvocab_core.analyzer import Analyzer, invalidate_lexeme_index
-from kvocab_core.config import DEFAULT_DB_PATH
+from kvocab_core.config import APP_VERSION, DEFAULT_DB_PATH, cover_image_path
 from kvocab_core.database import get_counts, init_db
 from kvocab_core.dictionary import list_lexemes, search_lexemes_multi
 from kvocab_core.document_extractors import extract_document
-from kvocab_core.models import CustomAllowlist, Lesson, Level, Lexeme
+from kvocab_core.models import AppMeta, CustomAllowlist, Lesson, Level, Lexeme
 from kvocab_core.schemas import AllowlistItem, AnalyzeRequest, Strictness
-from kvocab_core.seed import full_seed, is_seed_current
+from kvocab_core.seed import full_seed
+from kvocab_core.tools.import_xlsx import import_vocabulary_xlsx
+from kvocab_desktop.prefs import load_prefs, save_prefs
 
 # ---------------------------------------------------------------------------
 # 내부 헬퍼
 # ---------------------------------------------------------------------------
 
-_session_factory = None
+
+@lru_cache(maxsize=8)
+def _factory_for_path(path: Path):
+    return init_db(path)
 
 
 def _get_factory(db_path: str | None = None):
-    """세션 팩토리를 반환한다. db_path 가 None 이면 기본 경로를 사용."""
-    global _session_factory
     path = Path(db_path) if db_path else DEFAULT_DB_PATH
-    if _session_factory is None:
-        _session_factory = init_db(path)
-    return _session_factory
+    return _factory_for_path(path if path == Path(":memory:") else path.resolve())
 
 
 def _ok(data: Any) -> str:
@@ -55,8 +60,8 @@ def _safe(fn, *args, **kwargs) -> str:
     """예외를 잡아 JSON error 응답으로 변환하는 래퍼."""
     try:
         return fn(*args, **kwargs)
-    except Exception:
-        return _err(traceback.format_exc())
+    except Exception as exc:
+        return _err(str(exc) or type(exc).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -65,19 +70,47 @@ def _safe(fn, *args, **kwargs) -> str:
 
 
 def init(db_path: str | None = None) -> str:
-    """DB 초기화 및 seed 확인. 앱 시작 시 한 번 호출한다.
+    """비어 있는 DB에만 기본 어휘를 채운다. 기존 어휘 갱신은 명시적 요청에 한한다."""
 
-    Returns:
-        JSON ``{"ok": true, "data": {"seeded": bool}}``
-    """
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
-            ensure_default_allowlist(session)
-            count = session.query(Lexeme).count()
-            seed_current = is_seed_current(session) if count else False
-            seeded = count > 0 and seed_current
-        return _ok({"seeded": seeded, "lexeme_count": count})
+            # 두 창이 동시에 시작해도 처음 한 번만 기본 데이터를 불러온다.
+            session.execute(text("BEGIN IMMEDIATE"))
+            counts = get_counts(session)
+            count = counts["lexemes"]
+            if (
+                not any(n for k, n in counts.items() if k != "allowlist")
+                and not session.query(AppMeta).first()
+            ):
+                full_seed(session, preserve_allowlist=True)
+                invalidate_lexeme_index()
+                count = session.query(Lexeme).count()
+            else:
+                ensure_default_allowlist(session)
+        prefs = load_prefs()
+        return _ok(
+            {
+                "seeded": count > 0,
+                "lexeme_count": count,
+                "last_target_level": str(prefs.get("last_target_level") or ""),
+                "last_target_lesson": str(prefs.get("last_target_lesson") or ""),
+                "version": APP_VERSION,
+            }
+        )
+
+    return _safe(_run)
+
+
+def save_target(level: str, lesson: str) -> str:
+    """다른 로컬 설정을 유지하면서 마지막 검사 진도를 저장한다."""
+
+    def _run() -> str:
+        if not level.strip() or not lesson.strip():
+            return _err("레벨과 단원을 모두 선택해 주세요.")
+        target = {"last_target_level": level.strip(), "last_target_lesson": lesson.strip()}
+        save_prefs({**load_prefs(), **target})
+        return _ok(target)
 
     return _safe(_run)
 
@@ -88,6 +121,7 @@ def run_seed(db_path: str | None = None, *, preserve_allowlist: bool = True) -> 
     Returns:
         JSON ``{"ok": true, "data": {"stats": str}}``
     """
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -100,6 +134,7 @@ def run_seed(db_path: str | None = None, *, preserve_allowlist: bool = True) -> 
 
 def get_db_counts(db_path: str | None = None) -> str:
     """DB 통계(어휘 수, 레벨 수 등)를 반환한다."""
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -120,6 +155,7 @@ def list_levels_and_lessons(db_path: str | None = None) -> str:
     Returns:
         JSON ``{"ok": true, "data": {"levels": [...], "lessons": {level: [...]}}}``
     """
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -170,6 +206,7 @@ def analyze_text(request_json: str, db_path: str | None = None) -> str:
     Returns:
         JSON ``{"ok": true, "data": <AnalyzeResult as dict>}``
     """
+
     def _run() -> str:
         params = json.loads(request_json)
         if "strictness" in params:
@@ -200,6 +237,7 @@ def search_dictionary(
     Returns:
         JSON ``{"ok": true, "data": [<LexemeSearchResult>, ...]}``
     """
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -214,9 +252,7 @@ def search_dictionary(
                 target_oi = ls.order_index if ls else None
 
             if query.strip():
-                results = search_lexemes_multi(
-                    session, query.strip(), target_order_index=target_oi
-                )
+                results = search_lexemes_multi(session, query.strip(), target_order_index=target_oi)
             else:
                 results = list_lexemes(session, target_order_index=target_oi)
         return _ok([r.model_dump(mode="json") for r in results])
@@ -231,6 +267,7 @@ def search_dictionary(
 
 def get_allowlist(db_path: str | None = None) -> str:
     """허용어 목록을 반환한다."""
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -255,17 +292,19 @@ def add_to_allowlist(
     text: str, allow_type: str = "global", note: str | None = None, db_path: str | None = None
 ) -> str:
     """허용어를 추가한다."""
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
             item = add_allowlist_item(session, text, allow_type=allow_type, note=note)
-        return _ok({"id": item.id, "text": item.text, "normalized_text": item.normalized_text})
+            return _ok({"id": item.id, "text": item.text, "normalized_text": item.normalized_text})
 
     return _safe(_run)
 
 
 def remove_from_allowlist(item_id: int, db_path: str | None = None) -> str:
     """허용어를 삭제한다. 보호된 항목은 삭제할 수 없다."""
+
     def _run() -> str:
         factory = _get_factory(db_path)
         with factory() as session:
@@ -291,9 +330,6 @@ def get_cover_base64(level: str) -> str:
     Returns:
         JSON ``{"ok": true, "data": {"base64": str|null}}``
     """
-    import base64  # noqa: PLC0415
-
-    from kvocab_core.config import cover_image_path  # noqa: PLC0415
 
     def _run() -> str:
         path = cover_image_path(level)
@@ -313,20 +349,62 @@ def get_cover_base64(level: str) -> str:
     return _safe(_run)
 
 
-def extract_text_from_file(file_path: str) -> str:
-    """문서(PDF, DOCX, HWP/HWPX, TXT)에서 텍스트를 추출한다.
+def _extract(path: Path) -> str:
+    doc = extract_document(path)
+    return _ok({"text": doc.text, "message": doc.message, "page_count": len(doc.pages)})
 
-    Returns:
-        JSON ``{"ok": true, "data": {"text": str, "message": str|null}}``
-    """
+
+def extract_text_from_file(file_path: str) -> str:
+    """로컬 문서에서 텍스트를 추출한다."""
+    return _safe(_extract, Path(file_path))
+
+
+_MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+_DOCUMENT_TYPES = {".txt", ".pdf", ".hwp", ".hwpx", ".docx"}
+
+
+@contextmanager
+def _uploaded_file(filename: str, content_base64: str, extensions: set[str]) -> Iterator[Path]:
+    """전달받은 파일명에서는 허용된 확장자만 사용한다."""
+    suffix = Path(filename).suffix.lower()
+    if suffix not in extensions:
+        raise ValueError("지원하지 않는 파일 형식입니다.")
+    if len(content_base64) > ((_MAX_UPLOAD_BYTES + 2) // 3) * 4:
+        raise ValueError("파일은 32 MiB까지 불러올 수 있습니다.")
+    try:
+        content = base64.b64decode(content_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("파일 데이터를 읽을 수 없습니다.") from exc
+    if len(content) > _MAX_UPLOAD_BYTES:
+        raise ValueError("파일은 32 MiB까지 불러올 수 있습니다.")
+    with TemporaryDirectory(prefix="kvocab-") as directory:
+        path = Path(directory) / f"upload{suffix}"
+        path.write_bytes(content)
+        yield path
+
+
+def extract_document_upload(filename: str, content_base64: str) -> str:
+    """앱에서 업로드한 문서의 텍스트와 페이지 수를 반환한다."""
+
     def _run() -> str:
-        doc = extract_document(file_path)
-        return _ok(
-            {
-                "text": doc.text,
-                "message": doc.message,
-                "page_count": len(doc.pages),
-            }
-        )
+        with _uploaded_file(filename, content_base64, _DOCUMENT_TYPES) as path:
+            return _extract(path)
+
+    return _safe(_run)
+
+
+def import_vocabulary_upload(filename: str, content_base64: str, db_path: str | None = None) -> str:
+    """기존 DB에 엑셀의 어휘를 추가하고 다음 검사에서 새 어휘를 반영한다."""
+
+    def _run() -> str:
+        with _uploaded_file(filename, content_base64, {".xlsx"}) as path:
+            factory = _get_factory(db_path)
+            with factory() as session:
+                try:
+                    stats = import_vocabulary_xlsx(session, path)
+                except (BadZipFile, KeyError) as exc:
+                    raise ValueError("Vocabulary 시트가 있는 XLSX 파일을 선택해 주세요.") from exc
+            invalidate_lexeme_index()
+            return _ok({"stats": stats})
 
     return _safe(_run)

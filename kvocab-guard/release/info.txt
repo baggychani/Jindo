@@ -15,12 +15,12 @@ VSVersionInfo(
       StringTable(
         '041204b0',
         [StringStruct('CompanyName', 'Bae Gichan'),
-        StringStruct('FileDescription', '한국어교육 단어 레벨 검사기'),
+        StringStruct('FileDescription', '진도 - 한국어교육 단어 레벨 검사기 분석 엔진'),
         StringStruct('FileVersion', '1.0.0'),
-        StringStruct('InternalName', 'KVocabGuard'),
+        StringStruct('InternalName', 'kvocab-sidecar'),
         StringStruct('LegalCopyright', 'Copyright (c) 2026 Bae Gichan'),
-        StringStruct('OriginalFilename', 'KVocabGuard.exe'),
-        StringStruct('ProductName', '한국어교육 단어 레벨 검사기'),
+        StringStruct('OriginalFilename', 'kvocab-sidecar.exe'),
+        StringStruct('ProductName', '진도 - 한국어교육 단어 레벨 검사기'),
         StringStruct('ProductVersion', '1.0.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1042, 1200])])

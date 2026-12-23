@@ -1,30 +1,26 @@
-"""Double-click or: python run.py"""
+"""Bootstrap a checkout on the first run and start the desktop application."""
 
-from __future__ import annotations
-
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VENV_DIR = ROOT / ".venv"
-VENV_PY = VENV_DIR / "Scripts" / "python.exe"
-
-
-def _ensure_venv() -> Path:
-    if VENV_PY.exists():
-        return VENV_PY
-    subprocess.check_call([sys.executable, "-m", "venv", str(VENV_DIR)], cwd=ROOT)
-    if not VENV_PY.exists():
-        raise RuntimeError(f"venv created but python missing: {VENV_PY}")
-    return VENV_PY
+PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 def main() -> None:
-    py = _ensure_venv()
-    subprocess.check_call([str(py), "-m", "pip", "install", "-e", ".[dev]", "-q"], cwd=ROOT)
-    subprocess.check_call([str(py), "-m", "kvocab_core.seed"], cwd=ROOT)
-    subprocess.check_call([str(py), "-m", "kvocab_desktop.app"], cwd=ROOT)
+    if not PYTHON.exists():
+        subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")], check=True)
+        subprocess.run([str(PYTHON), "-m", "pip", "install", "-e", "."], cwd=ROOT, check=True)
+    try:
+        raise SystemExit(subprocess.call(
+            [str(PYTHON), "-m", "kvocab_desktop.app", *sys.argv[1:]],
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            cwd=ROOT,
+        ))
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
 
 
 if __name__ == "__main__":

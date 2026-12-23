@@ -1,1 +1,1 @@
-"""PySide6 desktop UI for K-Vocab Guard."""
+"""Local desktop launcher and preferences."""
