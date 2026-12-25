@@ -41,6 +41,8 @@ _METHODS: dict[str, Callable[..., str]] = {
     "ping": lambda **_: api._ok("pong"),  # noqa: SLF001
     "init": api.init,
     "save_target": api.save_target,
+    "save_draft": api.save_draft,
+    "ack_version": api.ack_version,
     "run_seed": api.run_seed,
     "get_db_counts": api.get_db_counts,
     "list_levels_and_lessons": api.list_levels_and_lessons,

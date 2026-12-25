@@ -21,11 +21,7 @@ _HASH = hashlib.sha256(_BODY).hexdigest()
 
 
 def _release(*, portable: bool) -> releases.Release:
-    name = (
-        "KVocabGuard-windows-x64-portable-v2.0.0.zip"
-        if portable
-        else "KVocabGuard_v2.0.0_Setup.exe"
-    )
+    name = "Jindo-portable.zip" if portable else "Jindo-Setup.exe"
     return releases.Release(
         "2.0.0", name, "https://example.invalid/", len(_BODY), f"sha256:{_HASH}"
     )

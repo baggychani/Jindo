@@ -50,7 +50,6 @@
 .sidebar nav button[aria-current]::before {
   content:""; position:absolute; left:0; width:4px; height:52%; border-radius:0 3px 3px 0; background:var(--gold);
 }
-.sidebar nav small {margin-left:auto; background:var(--cream); color:var(--ochre); padding:2px 6px; border-radius:5px;}
 .study {
   display:flex; flex-direction:column; min-height:0; flex:1; border-top:1px solid var(--edge);
   margin-top:clamp(10px,1.8vh,22px);
@@ -107,6 +106,11 @@ button.book-title {margin-top:10px; color:var(--ink); font-size:var(--text-body)
   background:var(--gold); color:var(--ink); font-weight:700;
 }
 .chapter:has([aria-pressed=true])>span {color:var(--blue-ink); font-weight:700;}
+.sidebar .update-button {
+  flex:none; align-self:stretch; margin:8px 0; padding:7px 10px; border-radius:8px;
+  background:var(--blue); color:white; font-size:var(--text-note); font-weight:600;
+}
+.sidebar .update-button:enabled:hover {background:var(--blue-ink); color:white;}
 .morph-mode {
   flex:none; display:flex; align-items:center; justify-content:space-between; padding:0 5px 0 6px;
   gap:5px; font-size:var(--text-ui); font-weight:500; margin-top:auto; height:clamp(45px,7vh,65px); border-top:1px solid var(--edge);
@@ -188,7 +192,10 @@ dialog::backdrop {background:#293b644a; backdrop-filter:blur(4px);}
   .brand>img {display:none;}
   .sidebar .sidebar-toggle,.sidebar .mobile-target {margin:0; width:52px; height:52px; padding:10px; border-radius:14px;}
   .sidebar nav button {height:46px; gap:3px; flex-direction:column; font-size:var(--text-tiny);}
-  .brand span,.study,.sidebar nav small {display:none;}
+  .brand span,.study {display:none;}
+  .sidebar .update-button {margin:auto 0 8px; padding:7px 0; font-size:var(--text-tiny);}
+  .update-button span {display:none;}
+  .update-button + .morph-mode {margin-top:0;}
   .morph-mode {height:auto; padding:10px 0; font-size:var(--text-tiny); flex-direction:column;}
 }
 @media(max-width:760px) {

@@ -47,6 +47,7 @@ class Release:
     url: str
     size: int
     digest: str
+    summary: str = ""
 
 
 def _version(value: str) -> tuple[int, ...]:
@@ -61,16 +62,24 @@ def _version(value: str) -> tuple[int, ...]:
     return numbers
 
 
-def _filename(version: str, portable: bool) -> str:
-    if portable:
-        return f"KVocabGuard-windows-x64-portable-v{version}.zip"
-    return f"KVocabGuard_v{version}_Setup.exe"
+def _filename(portable: bool) -> str:
+    # 이름에 버전을 넣지 않아야 releases/latest/download/ 링크가 항상 최신 파일로 이어진다.
+    return "Jindo-portable.zip" if portable else "Jindo-Setup.exe"
+
+
+def _summary(body: object) -> str:
+    """릴리스 설명에서 '새로워진 점'만 업데이트 창에 보여 줄 짧은 글로 고른다."""
+    if not isinstance(body, str):
+        return ""
+    lines = body.replace("\r\n", "\n").partition("## 새로워진 점\n")[2].split("\n## ")[0]
+    text = lines.replace("**", "").replace("\n- ", "\n· ").strip()
+    return text if len(text) <= 600 else text[:600].rstrip() + "…"
 
 
 def _validate(release: Release) -> None:
     if _version(release.version) <= _version(APP_VERSION):
         raise ReleaseError("현재 설치된 버전보다 새 버전을 선택해 주세요.")
-    if release.name not in (_filename(release.version, False), _filename(release.version, True)):
+    if release.name not in (_filename(False), _filename(True)):
         raise ReleaseError("업데이트 파일 이름이 올바르지 않습니다.")
     if release.url != f"{_DOWNLOAD_ROOT}/v{release.version}/{release.name}":
         raise ReleaseError("공식 저장소의 다운로드 주소를 확인할 수 없습니다.")
@@ -167,7 +176,7 @@ def latest_release(*, portable: bool = False) -> Release | None:
     version = tag[1:]
     if _version(version) <= _version(APP_VERSION):
         return None
-    name = _filename(version, portable)
+    name = _filename(portable)
     assets = data.get("assets")
     if not isinstance(assets, list):
         raise ReleaseError("업데이트 파일 목록을 확인할 수 없습니다.")
@@ -176,7 +185,12 @@ def latest_release(*, portable: bool = False) -> Release | None:
         raise ReleaseError(f"릴리스에서 {name} 파일을 확인할 수 없습니다.")
     asset = matches[0]
     release = Release(
-        version, name, asset.get("browser_download_url"), asset.get("size"), asset.get("digest")
+        version,
+        name,
+        asset.get("browser_download_url"),
+        asset.get("size"),
+        asset.get("digest"),
+        _summary(data.get("body")),
     )
     _validate(release)
     return release

@@ -25,7 +25,8 @@ interface Props {
   morph: boolean;
   setMorph: (value: boolean) => void;
   busy: boolean;
-  ready: boolean;
+  update: string;
+  openUpdate: () => void;
 }
 
 function Cover({book}: {book: string}) {
@@ -61,7 +62,7 @@ function Contents({catalog,level,lesson,changeTarget,busy}: Props) {
 }
 
 export default function Sidebar(props: Props) {
-  const {tab, setTab, catalog, level, lesson, changeTarget, morph, setMorph, busy, ready} = props;
+  const {tab, setTab, catalog, level, lesson, changeTarget, morph, setMorph, busy, update, openUpdate} = props;
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(collapseKey) === 'true'; }
     catch { return false; }
@@ -122,7 +123,6 @@ export default function Sidebar(props: Props) {
         <button key={key} aria-current={tab === key ? 'page' : undefined}
           disabled={busy && tab !== key} onClick={() => setTab(key)} title={label}>
           <Icon name={icon} size={18}/><span>{label}</span>
-          {key === 'data' && ready && <small>업데이트</small>}
         </button>)}
     </nav>
     <div className="study" id="study">
@@ -148,6 +148,8 @@ export default function Sidebar(props: Props) {
       </div>
       <Contents {...props}/>
     </div>
+    {update && <button className="update-button" disabled={busy} onClick={openUpdate}
+      title={update + ' 업데이트'}><span>{update} </span>업데이트</button>}
     <div className="morph-mode">
       <span id="morph-label">형태소 분석</span>
       <button type="button" role="switch" aria-checked={morph} aria-labelledby="morph-label"

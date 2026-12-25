@@ -17,8 +17,8 @@ from kvocab_core.config import GITHUB_API_LATEST_RELEASE, GITHUB_OWNER, GITHUB_R
 from kvocab_core.releases import Release, ReleaseError, download_release, latest_release
 
 _ROOT = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download"
-_SETUP = "KVocabGuard_v1.10.0_Setup.exe"
-_ZIP = "KVocabGuard-windows-x64-portable-v1.10.0.zip"
+_SETUP = "Jindo-Setup.exe"
+_ZIP = "Jindo-portable.zip"
 _BODY = b"release test fixture"
 _DIGEST = "sha256:" + hashlib.sha256(_BODY).hexdigest()
 _RELEASE = Release("1.10.0", _SETUP, f"{_ROOT}/v1.10.0/{_SETUP}", len(_BODY), _DIGEST)
@@ -216,3 +216,11 @@ def test_timeout_cleans_partial_file(responses, tmp_path, monkeypatch):
     with pytest.raises(ReleaseError, match="초과"):
         download_release(_RELEASE, tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_summary_shows_only_the_changes(responses):
+    body = "## 새로워진 점\r\n\r\n- **제목** · 설명\r\n- 둘째\r\n\r\n## 다운로드\r\n\r\n- 파일"
+    responses.enqueue({**_metadata(), "body": body})
+    assert latest_release(portable=False).summary == "· 제목 · 설명\n· 둘째"
+    responses.enqueue({**_metadata(), "body": None})
+    assert latest_release(portable=False).summary == ""

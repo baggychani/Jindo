@@ -1,62 +1,58 @@
-# workflow_dispatch 로 수동 실행 → 테스트∥버전준비 → Windows 빌드 → GitHub Release
-name: Release
+# PR에서는 시험하고 설치 파일을 만들어 본다. main의 버전이 최신 릴리스보다 높아지면 게시까지 한다.
+# 시험, 빌드, 직전 버전 위에 설치하기 중 하나라도 실패하면 게시하지 않는다.
+# 첫 배포(릴리스가 하나도 없을 때)만 Run workflow로 직접 시작한다.
+name: 시험과 배포
 
 on:
+  pull_request:
+    paths: ["kvocab-guard/**", "covers/**", ".github/workflows/release.yml"]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      version:
-        description: "릴리스 버전 (비우면 config.APP_VERSION 사용, 예: 1.0.1)"
-        required: false
-        type: string
-      create_github_release:
-        description: "baggychani/Jindo 에 Release·바이너리 업로드"
-        required: false
+      publish:
+        description: "main의 버전을 정식 배포하기 (끄면 시험만)"
         type: boolean
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONUTF8: "1"
 
 defaults:
   run:
     working-directory: kvocab-guard
 
 jobs:
-  prepare:
-    name: Resolve version
+  plan:
+    name: 배포할 버전 확인
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      version: ${{ steps.out.outputs.version }}
-      tag: ${{ steps.out.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+      build: ${{ steps.plan.outputs.build }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Resolve version
-        id: out
-        shell: bash
+      - id: plan
         env:
-          REQUESTED_VERSION: ${{ inputs.version }}
-        run: |
-          if [[ -n "$REQUESTED_VERSION" ]]; then
-            python scripts/sync_version.py --set "$REQUESTED_VERSION"
-          fi
-          python scripts/sync_version.py --check
-          VER=$(python -c "from scripts.sync_version import read_config_version; print(read_config_version())")
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: ${VER}"
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.publish }}
+        run: python scripts/release_plan.py
 
   test:
-    name: Tests
+    name: 자동 시험
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,124 +61,128 @@ jobs:
           cache: pip
           cache-dependency-path: kvocab-guard/pyproject.toml
       - run: pip install -e ".[dev]"
-      - name: Pytest
-        run: pytest tests/ -q
+      - run: pytest tests/ -q
 
-  build-windows:
-    name: Windows (Setup + portable + publish)
-    needs: [prepare, test]
+  setup:
+    name: 설치 파일 만들고 설치해 보기
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: kvocab-guard
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: kvocab-guard/pyproject.toml
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: kvocab-guard/kvocab-ui/package-lock.json
-
-      - name: Select stable Rust
-        run: rustup default stable
-
-      - name: Sync release version
-        shell: pwsh
-        run: |
-          python scripts/sync_version.py --set "${{ needs.prepare.outputs.version }}"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/sync_version.py --check
-
+      - run: rustup default stable
       - run: pip install -e ".[dev]"
-
-      - name: Check Windows update helper
+      - name: Windows 업데이트 도우미 시험
         run: python -m pytest tests/test_windows_update.py -q
-
-      - name: Rebuild app icon
-        shell: pwsh
-        run: |
-          if (Test-Path "assets/logo_source.png") {
-            python scripts/rebuild_icon.py
-          } else {
-            Write-Host "logo_source.png not found; using committed app_icon/setup_icon assets"
-          }
-
-      - name: Build Tauri UI and Python engine, verify Korean analysis and desktop startup
+      - name: 앱과 분석기 빌드
         run: python scripts/build_windows.py
-
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
-
-      - name: Compile installer
-        shell: pwsh
-        working-directory: kvocab-guard
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      - name: Inno Setup 준비
         run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.7.1 -y --no-progress }
+      - name: 설치 파일과 포터블 만들기
+        run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found: $iscc" }
-          & $iscc "/DMyOutputDir=$PWD\release" "KVocabGuard.iss"
-          $setup = Get-ChildItem -Path release -Filter "KVocabGuard_v${env:VERSION}_Setup.exe" | Select-Object -First 1
-          if (-not $setup) { throw "Setup exe not found under release\" }
-          Write-Host "Built installer: $($setup.FullName)"
-
-      - name: Zip portable onedir
-        shell: pwsh
-        working-directory: kvocab-guard
-        run: |
-          Compress-Archive -Path "dist\KVocabGuard\*" `
-            -DestinationPath "KVocabGuard-windows-x64-portable-v${{ needs.prepare.outputs.version }}.zip" -Force
-
-      - name: Verify release files
-        shell: pwsh
-        working-directory: kvocab-guard
-        run: |
-          $setup = Get-ChildItem -Path release -Filter "KVocabGuard_v*_Setup.exe"
-          $zip = Get-ChildItem -Path . -Filter "KVocabGuard-windows-x64-portable-v*.zip"
-          if (-not $setup) { throw "Setup exe missing" }
-          if (-not $zip) { throw "Portable zip missing" }
-          python -c "import sys, zipfile; from scripts.windows_update import check_archive; check_archive(zipfile.ZipFile(sys.argv[1]))" $zip.FullName
-          if ($LASTEXITCODE -ne 0) { throw "Invalid portable ZIP layout" }
-          Write-Host "Release files:"
-          $setup | ForEach-Object { Write-Host "  $($_.FullName)" }
-          $zip | ForEach-Object { Write-Host "  $($_.FullName)" }
-
-      - name: Write release notes
-        shell: pwsh
-        working-directory: kvocab-guard
+          & $iscc /Qp "/DMyOutputDir=$PWD\release" KVocabGuard.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # 예전처럼 관리자 권한으로 설치하던 PC를 재현한다. 배포하지 않는다.
+          & $iscc /Qp "/DMyOutputDir=$PWD\build\old" /DMyOutputName=legacy /DMyPrivileges=admin /DMyAppVersion=0.0.1 KVocabGuard.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist\KVocabGuard\* -DestinationPath release\Jindo-portable.zip -Force
+          python -c "import zipfile; from scripts.windows_update import check_archive; check_archive(zipfile.ZipFile('release/Jindo-portable.zip'))"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: 직전 버전 준비
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          @"
-          ## 진도 - 한국어교육 단어 레벨 검사기 ${env:VERSION}
-
-          ### 다운로드
-          - **설치형:** ``KVocabGuard_v${env:VERSION}_Setup.exe`` (권장)
-          - **포터블:** ``KVocabGuard-windows-x64-portable-v${env:VERSION}.zip``
-
-          ### 안내
-          - 포터블은 압축을 모두 푼 후 ``engine`` 폴더와 같은 위치의 ``KVocabGuard.exe``를 실행하세요.
-          - 실행하려면 Microsoft Edge WebView2 런타임이 필요합니다.
-          - 자동 업데이트 기능이 없는 기존 버전은 이 빌드를 한 번 직접 설치해 주세요.
-          - 이후 새 정식판은 앱에서 자동으로 내려받고 창을 닫을 때 설치합니다. 데이터 메뉴에서 즉시 설치할 수도 있습니다.
-          - 사용법·판정 의미는 저장소 README를 참고하세요.
-          - 문제 제보: https://github.com/baggychani/Jindo/issues
-          "@ | Set-Content -Path release\RELEASE_NOTES.md -Encoding utf8
-
-      - name: Create GitHub Release
-        if: inputs.create_github_release
-        uses: softprops/action-gh-release@v2
+          $PSNativeCommandUseErrorActionPreference = $false
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            gh release download $latest --repo $env:GITHUB_REPOSITORY --pattern Jindo-Setup.exe --output build\old\previous.exe
+            if ($LASTEXITCODE) { throw "$latest 설치 파일을 받지 못했습니다." }
+          } elseif ("$latest" -match 'HTTP 404') {
+            Write-Host "::notice::아직 배포한 버전이 없어 이번 빌드에 낮은 버전 번호를 붙여 직전 버전으로 씁니다."
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DMyOutputDir=$PWD\build\old" /DMyOutputName=previous /DMyAppVersion=0.0.2 KVocabGuard.iss
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } else { throw "직전 버전을 확인하지 못했습니다. $latest" }
+          exit 0
+      - name: 직전 버전 위에 설치해 보기
+        timeout-minutes: 15
+        run: python scripts/check_setup.py --previous build/old/previous.exe --legacy build/old/legacy.exe --setup release/Jindo-Setup.exe --version $env:VERSION
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: 진도 - 한국어교육 단어 레벨 검사기 ${{ needs.prepare.outputs.version }}
-          body_path: kvocab-guard/release/RELEASE_NOTES.md
-          generate_release_notes: false
-          files: |
-            kvocab-guard/release/KVocabGuard_v*_Setup.exe
-            kvocab-guard/KVocabGuard-windows-x64-portable-v*.zip
-          fail_on_unmatched_files: true
+          name: Jindo
+          path: |
+            kvocab-guard/release/Jindo-Setup.exe
+            kvocab-guard/release/Jindo-portable.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: 게시하고 다시 받아 보기
+    needs: [plan, test, setup]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: kvocab-guard
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Jindo
+          path: kvocab-guard/files
+      - name: 게시
+        id: publish
+        run: |
+          python scripts/release_plan.py --notes notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # 두 파일을 모두 올린 뒤에만 공개한다. 이미 있는 릴리스나 초안은 덮어쓰지 않는다.
+          gh release create "v$env:VERSION" files/Jindo-Setup.exe files/Jindo-portable.zip --draft --target $env:GITHUB_SHA --title "진도 $env:VERSION" --notes-file notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit "v$env:VERSION" --draft=false --latest
+          exit $LASTEXITCODE
+      - name: 고정 링크로 다시 받아 확인
+        run: |
+          $assets = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json).assets
+          foreach ($name in 'Jindo-Setup.exe', 'Jindo-portable.zip') {
+            Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/$name" -OutFile $name -MaximumRetryCount 6 -RetryIntervalSec 10
+            $hash = (Get-FileHash $name).Hash.ToLowerInvariant()
+            if ($hash -ne (Get-FileHash "files/$name").Hash) { throw "$name 파일이 올린 것과 다릅니다." }
+            if (($assets | Where-Object name -eq $name).digest -ne "sha256:$hash") { throw "$name 파일의 SHA-256을 앱에서 확인할 수 없습니다." }
+          }
+          $version = (Get-Item Jindo-Setup.exe).VersionInfo.ProductVersion.Trim()
+          if ($version -ne $env:VERSION) { throw "받은 설치 파일의 버전이 $version 입니다." }
+      - name: 확인하지 못하면 게시 내리기
+        if: failure() && steps.publish.outcome == 'success'
+        run: |
+          gh release edit "v$env:VERSION" --draft
+          Write-Host "::error::게시한 파일을 확인하지 못해 v$env:VERSION 릴리스를 초안으로 내렸습니다."
