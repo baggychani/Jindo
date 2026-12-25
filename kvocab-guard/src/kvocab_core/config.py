@@ -16,7 +16,7 @@ APP_TITLE = "진도 - 한국어교육 단어 레벨 검사기"
 APP_INTERNAL_NAME = "KVocabGuard"  # exe·AppData·User-Agent 등 내부 식별자
 
 GITHUB_OWNER = "baggychani"
-GITHUB_REPO = "Korean_Edu_Voca_Check"
+GITHUB_REPO = "Jindo"
 GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
 GITHUB_API_LATEST_RELEASE = (
     f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"

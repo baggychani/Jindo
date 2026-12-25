@@ -9,7 +9,7 @@ on:
         required: false
         type: string
       create_github_release:
-        description: "baggychani/Korean_Edu_Voca_Check 에 Release·바이너리 업로드"
+        description: "baggychani/Jindo 에 Release·바이너리 업로드"
         required: false
         type: boolean
         default: true
@@ -171,7 +171,7 @@ jobs:
           - 자동 업데이트 기능이 없는 기존 버전은 이 빌드를 한 번 직접 설치해 주세요.
           - 이후 새 정식판은 앱에서 자동으로 내려받고 창을 닫을 때 설치합니다. 데이터 메뉴에서 즉시 설치할 수도 있습니다.
           - 사용법·판정 의미는 저장소 README를 참고하세요.
-          - 문제 제보: https://github.com/baggychani/Korean_Edu_Voca_Check/issues
+          - 문제 제보: https://github.com/baggychani/Jindo/issues
           "@ | Set-Content -Path release\RELEASE_NOTES.md -Encoding utf8
 
       - name: Create GitHub Release
