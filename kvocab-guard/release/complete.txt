@@ -4,4 +4,4 @@
 
 이상한 판정이나 개선 제안은 GitHub Issues에 남겨 주시면 감사하겠습니다.
 
-https://github.com/baggychani/Korean_Edu_Voca_Check/issues
+https://github.com/baggychani/Jindo/issues
