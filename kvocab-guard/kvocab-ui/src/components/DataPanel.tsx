@@ -39,7 +39,7 @@ export default function DataPanel({onChange, setBusy, version, updater}: Props) 
     finally {setBusy(false);setLoading(false);}
   }
 
-  const {state, check, install} = updater;
+  const {state, check, open} = updater;
   const dev = state.mode === 'dev';
   const percent = state.total ? Math.floor(state.received * 100 / state.total) : 0;
   const description = {
@@ -81,12 +81,9 @@ export default function DataPanel({onChange, setBusy, version, updater}: Props) 
           <p role="status">{description}</p>
           {state.phase === 'downloading' && <progress aria-label="새 버전 다운로드" max="100" value={percent}/>}
         </div>
-        {state.phase === 'ready'
-          ? <button className="solid" disabled={loading} onClick={() => {
-            if (window.confirm('지금 업데이트를 설치하고 다시 시작할까요? 작성 중인 지문은 저장되지 않습니다.')) void install();
-          }}><Icon name="download"/>지금 설치하고 다시 시작</button>
-          : <button className="outline" disabled={loading || ['checking','downloading','installing'].includes(state.phase)}
-            onClick={check}><Icon name="refresh"/>{state.phase === 'error' ? '다시 확인' : '새 버전 확인'}</button>}
+        {state.phase === 'ready' && <button className="solid" disabled={loading} onClick={open}>
+          <Icon name="download"/>지금 업데이트</button>}
+        {state.phase === 'error' && <button className="outline" onClick={check}><Icon name="refresh"/>다시 시도</button>}
       </div>
     </div>
   </section>;

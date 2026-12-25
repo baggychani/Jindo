@@ -43,15 +43,27 @@ Set-Location .\kvocab-guard
 
 결과물은 `dist\KVocabGuard` 아래의 `KVocabGuard.exe`, `KVocabUpdate.exe`, `engine` 폴더입니다. 기존 결과물은 `dist` 아래에 날짜와 시간을 붙여 보관합니다. `--smoke-only`로 이미 만든 패키지를 재검사할 수 있습니다.
 
-버전을 변경할 때는 `python scripts/sync_version.py --set 1.0.1`처럼 버전 번호를 지정합니다. [Release 워크플로](../.github/workflows/release.yml)는 수동 실행 시 테스트를 거쳐 Inno Setup 설치 파일과 포터블 ZIP을 만듭니다. `create_github_release`가 켜져 있으면 GitHub Releases에 게시합니다.
+## 새 버전 배포하기
 
-## 자동 업데이트 배포 조건
+평소에는 버전을 그대로 둔 채 작업합니다. 정식 배포를 하기로 했을 때만 아래 순서로 진행합니다.
 
-앱은 고정된 GitHub 저장소의 최신 정식 릴리스를 확인합니다. 기존 버전보다 큰 `vX.Y.Z` 태그를 사용하고 두 배포 파일을 모두 첨부하세요. GitHub가 제공하는 각 파일의 크기와 SHA-256 값이 필요합니다.
+1. `python scripts/sync_version.py --set 1.0.1`처럼 버전을 올립니다.
+2. [`whats-new.json`](kvocab-ui/src/whats-new.json) 맨 위에 새 버전과 바뀐 점을 적습니다. 업데이트한 뒤 뜨는 '새로워진 점' 창과 릴리스 설명에 함께 쓰입니다.
+3. 이번 버전에 담을 다른 변경이 모두 `main`에 있는지 확인한 뒤, 버전을 올린 변경을 마지막으로 합칩니다. 합치면 바로 배포가 시작됩니다.
+
+[시험과 배포 워크플로](../.github/workflows/release.yml)가 테스트, 빌드, 설치 시험, 게시를 하고, 게시한 파일을 고정 링크로 다시 받아 확인합니다. 하나라도 실패하면 게시하지 않으며, 게시한 뒤의 확인에 실패하면 릴리스를 초안으로 내립니다. PR에서는 게시만 빼고 똑같이 시험하고, 만든 설치 파일은 실행 결과의 `Jindo`에서 7일 동안 받을 수 있습니다.
+
+릴리스가 하나도 없을 때의 첫 배포만 Actions에서 **Run workflow**로 직접 시작합니다. 같은 버전의 태그가 다른 커밋에 있으면 배포하지 않습니다.
+
+[설치 시험](scripts/check_setup.py)은 직전 버전을 설치하고 창을 켜 둔 채 업데이트해 새 버전이 켜지는지, 허용어와 진도가 남는지, 실패했을 때 쓰던 버전으로 돌아오는지 확인합니다. 관리자 권한으로 설치하던 예전 설치판 위에도 설치합니다.
+
+## 자동 업데이트
+
+앱은 켤 때와 한 시간마다 고정된 GitHub 저장소의 최신 정식 릴리스를 확인하고, GitHub가 제공하는 크기와 SHA-256으로 받은 파일을 검증합니다.
 
 | 배포 방식 | 파일 이름 | 동작 |
 | --- | --- | --- |
-| 설치형 | `KVocabGuard_vX.Y.Z_Setup.exe` | 설치 프로그램이 만든 `installed.marker`가 있을 때 기존 경로에 설치 |
-| 포터블 | `KVocabGuard-windows-x64-portable-vX.Y.Z.zip` | ZIP 루트의 두 실행 파일과 `engine` 폴더를 교체하고 오류 시 이전 파일 복구 |
+| 설치형 | `Jindo-Setup.exe` | 설치 프로그램이 만든 `installed.marker`가 있을 때 기존 경로에 설치. 관리자 권한은 필요 없음 |
+| 포터블 | `Jindo-portable.zip` | ZIP 루트의 두 실행 파일과 `engine` 폴더를 교체 |
 
-[업데이트 도우미](scripts/windows_update.py)는 기존 창의 종료를 기다리고 파일을 다시 검증합니다. 자동 설치 시에는 창을 다시 열지 않고, 사용자가 즉시 설치를 선택했을 때만 앱을 다시 엽니다. 로컬 개발 환경은 버전 조회만 지원합니다.
+[업데이트 도우미](scripts/windows_update.py)는 기존 창의 종료를 기다리고 파일을 다시 검증합니다. 설치가 끝날 때까지 이전 버전을 보관하고, 실패하면 되돌린 뒤 이유를 보여 줍니다. '지금 업데이트'를 눌렀을 때만 앱을 다시 엽니다. 로컬 개발 환경은 업데이트하지 않습니다.

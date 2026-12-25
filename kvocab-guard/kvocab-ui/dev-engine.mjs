@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const methods = new Set([
   "update_status", "update_check",
-  "init", "list_levels_and_lessons", "get_db_counts", "save_target", "analyze_text",
+  "init", "list_levels_and_lessons", "get_db_counts", "save_target", "save_draft", "ack_version", "analyze_text",
   "search_dictionary", "get_allowlist", "add_to_allowlist", "remove_from_allowlist",
   "run_seed", "extract_document_upload", "import_vocabulary_upload",
 ]);

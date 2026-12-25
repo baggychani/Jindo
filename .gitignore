@@ -16,7 +16,7 @@ __pycache__/
 kvocab-guard/build/
 kvocab-guard/dist/
 kvocab-guard/release/*.exe
-kvocab-guard/KVocabGuard-windows-x64-portable-*.zip
+kvocab-guard/release/*.zip
 
 # IDE
 .vscode/

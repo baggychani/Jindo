@@ -125,6 +125,22 @@ def test_save_target_keeps_other_preferences(db_path):
     assert _data(api.init(db_path)).items() >= saved.items()
 
 
+def test_updated_from_is_reported_until_acknowledged(db_path):
+    assert _data(api.init(db_path))["updated_from"] == ""  # 처음 설치
+    prefs.save_prefs({**prefs.load_prefs(), "last_run_version": "0.9.0"})
+    for _ in range(2):
+        assert _data(api.init(db_path))["updated_from"] == "0.9.0"
+    _data(cli_server._dispatch({"id": 1, "method": "ack_version", "params": {}}))
+    assert _data(api.init(db_path))["updated_from"] == ""
+
+
+def test_draft_survives_restart_until_cleared(db_path):
+    text = "첫 줄\n둘째 줄 😀\r\n끝"
+    for value in (text, ""):
+        _data(cli_server._dispatch({"id": 1, "method": "save_draft", "params": {"text": value}}))
+        assert _data(api.init(db_path))["draft"] == value
+
+
 # ---------------------------------------------------------------------------
 # list_levels_and_lessons
 # ---------------------------------------------------------------------------

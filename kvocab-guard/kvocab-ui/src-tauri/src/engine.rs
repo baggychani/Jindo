@@ -55,6 +55,7 @@ fn validate(method: &str, params: &Value) -> Result<(), String> {
         | "get_allowlist"
         | "get_db_counts"
         | "run_seed"
+        | "ack_version"
         | "update_check"
         | "update_status" => &[],
         "update_download" | "update_install" | "update_on_exit" => {
@@ -64,6 +65,7 @@ fn validate(method: &str, params: &Value) -> Result<(), String> {
             &[]
         }
         "save_target" => &["level", "lesson"],
+        "save_draft" => &["text"],
         "add_to_allowlist" => &["text", "note", "allow_type"],
         "remove_from_allowlist" => &["item_id"],
         "search_dictionary" => &["query", "target_level", "target_lesson"],

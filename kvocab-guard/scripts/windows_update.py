@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -87,13 +89,13 @@ def open_asset(path: Path) -> BinaryIO:
 
 def setup_parameters(app_dir: Path) -> str:
     return (
-        "/SILENT /NORESTART /SP- /NOCLOSEAPPLICATIONS /NOFORCECLOSEAPPLICATIONS "
+        "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCLOSEAPPLICATIONS /NOFORCECLOSEAPPLICATIONS "
         f'/NORESTARTAPPLICATIONS /DIR="{app_dir}"'
     )
 
 
 def run_setup(asset: Path, app_dir: Path) -> None:
-    """Only the Inno installer requests elevation. The helper stays at caller privilege."""
+    """설치 프로그램은 사용자 폴더에 설치하므로 관리자 권한을 요청하지 않는다."""
     import _winapi
     from ctypes import wintypes as wt
 
@@ -119,7 +121,7 @@ def run_setup(asset: Path, app_dir: Path) -> None:
     info = ShellExecuteInfo(
         cbSize=ctypes.sizeof(ShellExecuteInfo),
         fMask=0x40 | 0x100 | 0x400,  # NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
-        lpVerb="runas",
+        lpVerb="open",
         lpFile=str(asset),
         lpParameters=setup_parameters(app_dir),
         lpDirectory=str(asset.parent),
@@ -131,7 +133,7 @@ def run_setup(asset: Path, app_dir: Path) -> None:
     if not execute(ctypes.byref(info)):
         error = ctypes.get_last_error()
         if error == 1223:
-            raise RuntimeError("Windows에서 설치 권한 요청을 취소했습니다.")
+            raise RuntimeError("설치 프로그램 실행이 취소되었습니다.")
         raise ctypes.WinError(error)
     if not info.hProcess:
         raise RecoveryError("설치 완료 여부를 확인하지 못했습니다. 설치 후 앱을 직접 여세요.")
@@ -215,7 +217,12 @@ def restart(app_dir: Path) -> None:
     )
 
 
-def replace_portable(stream: BinaryIO, app_dir: Path, *, relaunch: bool) -> None:
+@contextmanager
+def previous_build_aside(app_dir: Path) -> Iterator[None]:
+    """Keep the old build next to the new one until the update has finished.
+
+    Any error puts every old file back, so a failed update never leaves a mixed build.
+    """
     # A nonstandard KVOCAB_DATA_DIR must not turn a code update into a database reset.
     for item in (app_dir / ENGINE).rglob("*"):
         if _linked(item) or item.name.casefold() in {
@@ -226,6 +233,38 @@ def replace_portable(stream: BinaryIO, app_dir: Path, *, relaunch: bool) -> None
         }:
             raise ValueError(f"분석기 폴더에 사용자 파일이나 링크가 있어 중단했습니다.\n{item}")
     # Use the same volume so each rename is atomic. Never merge files into a live engine.
+    backup = Path(tempfile.mkdtemp(dir=app_dir, prefix=".kvocab-previous-"))
+    saved = []
+    try:
+        for name in OWNED:
+            _move(app_dir / name, backup / name)
+            saved.append(name)
+        yield
+    except RecoveryError:
+        raise  # Setup may still be writing. Leave both builds for the user to recover.
+    except Exception:
+        try:
+            with tempfile.TemporaryDirectory(
+                dir=app_dir, prefix=".kvocab-failed-", ignore_cleanup_errors=True
+            ) as failed:
+                for name in reversed(saved):
+                    if (app_dir / name).exists():
+                        _move(app_dir / name, Path(failed) / name)
+                    _move(backup / name, app_dir / name)
+        except OSError as exc:
+            raise RecoveryError(
+                f"이전 버전 복구를 완료하지 못했습니다. 백업 위치\n{backup}"
+            ) from exc
+        raise
+    finally:
+        if not any(backup.iterdir()):
+            backup.rmdir()
+    # Only the three owned entries from this successful transaction are removed.
+    if backup.resolve().parent == app_dir and not _linked(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def replace_portable(stream: BinaryIO, app_dir: Path, *, relaunch: bool) -> None:
     with tempfile.TemporaryDirectory(dir=app_dir, prefix=".kvocab-new-") as temp:
         stage = Path(temp)
         with zipfile.ZipFile(stream) as archive:
@@ -236,35 +275,20 @@ def replace_portable(stream: BinaryIO, app_dir: Path, *, relaunch: bool) -> None
                     raise ValueError("업데이트 폴더 밖에 파일을 쓸 수 없습니다.")
                 with archive.open(info) as src, target.open("xb") as dst:
                     shutil.copyfileobj(src, dst)
-        backup = Path(tempfile.mkdtemp(dir=app_dir, prefix=".kvocab-previous-"))
-        saved = []
-        placed = []
-        try:
-            for name in OWNED:
-                _move(app_dir / name, backup / name)
-                saved.append(name)
+        with previous_build_aside(app_dir):
             for name in reversed(OWNED):
                 _move(stage / name, app_dir / name)
-                placed.append(name)
             if relaunch:
                 restart(app_dir)
-        except Exception:
-            try:
-                for name in reversed(placed):
-                    _move(app_dir / name, stage / name)
-                for name in reversed(saved):
-                    _move(backup / name, app_dir / name)
-            except OSError as exc:
-                raise RecoveryError(
-                    f"이전 버전 복구를 완료하지 못했습니다. 백업 위치\n{backup}"
-                ) from exc
-            raise
-        finally:
-            if not any(backup.iterdir()):
-                backup.rmdir()
-        # Only the three owned entries from this successful transaction are removed.
-        if backup.resolve().parent == app_dir and not _linked(backup):
-            shutil.rmtree(backup, ignore_errors=True)
+
+
+def replace_installed(asset: Path, app_dir: Path, *, relaunch: bool) -> None:
+    with previous_build_aside(app_dir):
+        run_setup(asset, app_dir)
+        if not all((app_dir / name).is_file() for name in REQUIRED):
+            raise RuntimeError("설치 후 실행 파일을 확인할 수 없습니다.")
+        if relaunch:
+            restart(app_dir)
 
 
 def apply_update(args: argparse.Namespace) -> None:
@@ -288,19 +312,16 @@ def apply_update(args: argparse.Namespace) -> None:
             if hashlib.file_digest(stream, "sha256").hexdigest() != args.sha256.lower():
                 raise ValueError("다운로드한 파일의 SHA-256 검증에 실패했습니다.")
             if installed:
-                run_setup(asset, app_dir)
+                replace_installed(asset, app_dir, relaunch=relaunch)
             else:
                 stream.seek(0)
                 replace_portable(stream, app_dir, relaunch=relaunch)
-                return
     except RecoveryError:
         raise
     except Exception:
         if relaunch:
             restart(app_dir)
         raise
-    if relaunch:
-        restart(app_dir)
 
 
 def main() -> int:

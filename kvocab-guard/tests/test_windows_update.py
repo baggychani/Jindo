@@ -214,20 +214,52 @@ def test_installed_update_routes_only_verified_exe_to_setup(
     args.asset = root.parent / "Setup file.exe"
     args.asset.write_bytes(b"test setup")
     args.sha256 = hashlib.sha256(args.asset.read_bytes()).hexdigest()
-    monkeypatch.setattr(updater, "run_setup", lambda exe, app: events.append((exe, app)))
+
+    def setup(exe, app):
+        events.append((exe, app))
+        assert not (app / "engine").exists()
+        (app / "engine").mkdir()
+        for name in updater.REQUIRED:
+            (app / name).write_bytes(b"new")
+
+    monkeypatch.setattr(updater, "run_setup", setup)
     updater.apply_update(args)
-    expected = [42, (args.asset, root)]
-    if not no_restart:
-        expected.append(b"old")
-    assert events == expected
+    assert events == [42, (args.asset, root)] + ([] if no_restart else [b"new"])
+    assert not (root / "engine/old.dll").exists()
+    assert (root / "kvocab.db").read_bytes() == b"personal database"
+    assert not list(root.glob(".kvocab-*"))
     options = updater.setup_parameters(root)
     assert f'/DIR="{root}"' in options
-    assert "/SILENT /NORESTART /SP-" in options
+    assert "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP-" in options
     assert "/NOCLOSEAPPLICATIONS" in options
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows UAC")
-def test_uac_cancellation_does_not_launch_setup(updater, monkeypatch, tmp_path):
+@pytest.mark.parametrize("written", [0, 1, 3])
+def test_failed_setup_puts_the_old_version_back(package, updater, monkeypatch, written):
+    args, root, events = package
+    (root / updater.MARKER).write_bytes(b"installed")
+    args.asset = root.parent / "Jindo-Setup.exe"
+    args.asset.write_bytes(b"test setup")
+    args.sha256 = hashlib.sha256(args.asset.read_bytes()).hexdigest()
+
+    def setup(exe, app):
+        (app / "engine").mkdir()
+        for name in sorted(updater.REQUIRED)[:written]:
+            (app / name).write_bytes(b"new")
+        if written:
+            raise RuntimeError("종료 코드 5")
+
+    monkeypatch.setattr(updater, "run_setup", setup)
+    with pytest.raises(RuntimeError):
+        updater.apply_update(args)
+    assert events == [42, b"old"]
+    assert all((root / name).read_bytes() == b"old" for name in updater.REQUIRED)
+    assert (root / "engine/old.dll").is_file()
+    assert not list(root.glob(".kvocab-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ShellExecute")
+def test_cancelled_launch_does_not_launch_setup(updater, monkeypatch, tmp_path):
     seen = []
 
     def execute(info):
@@ -240,7 +272,7 @@ def test_uac_cancellation_does_not_launch_setup(updater, monkeypatch, tmp_path):
     monkeypatch.setattr(updater.ctypes, "get_last_error", lambda: 1223)
     with pytest.raises(RuntimeError, match="취소"):
         updater.run_setup(tmp_path / "setup.exe", tmp_path)
-    assert seen == ["runas"]
+    assert seen == ["open"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process handles")

@@ -31,7 +31,7 @@ from kvocab_core.models import AppMeta, CustomAllowlist, Lesson, Level, Lexeme
 from kvocab_core.schemas import AllowlistItem, AnalyzeRequest, Strictness
 from kvocab_core.seed import full_seed
 from kvocab_core.tools.import_xlsx import import_vocabulary_xlsx
-from kvocab_desktop.prefs import load_prefs, save_prefs
+from kvocab_desktop.prefs import load_draft, load_prefs, save_prefs, write_draft
 
 # ---------------------------------------------------------------------------
 # 내부 헬퍼
@@ -89,6 +89,13 @@ def init(db_path: str | None = None) -> str:
             else:
                 ensure_default_allowlist(session)
         prefs = load_prefs()
+        previous = str(prefs.get("last_run_version") or "")
+        if not previous:
+            # 처음 설치한 사용자에게는 "새로워진 점"을 띄우지 않는다.
+            try:
+                save_prefs({**prefs, "last_run_version": APP_VERSION})
+            except OSError:
+                pass  # 설정을 쓸 수 없어도 검사는 할 수 있어야 한다.
         return _ok(
             {
                 "seeded": count > 0,
@@ -96,8 +103,30 @@ def init(db_path: str | None = None) -> str:
                 "last_target_level": str(prefs.get("last_target_level") or ""),
                 "last_target_lesson": str(prefs.get("last_target_lesson") or ""),
                 "version": APP_VERSION,
+                "updated_from": previous if previous != APP_VERSION else "",
+                "draft": load_draft(),
             }
         )
+
+    return _safe(_run)
+
+
+def ack_version() -> str:
+    """"새로워진 점"을 확인한 버전을 기억해 다시 보여 주지 않는다."""
+
+    def _run() -> str:
+        save_prefs({**load_prefs(), "last_run_version": APP_VERSION})
+        return _ok(APP_VERSION)
+
+    return _safe(_run)
+
+
+def save_draft(text: str) -> str:
+    """업데이트로 다시 시작하는 동안 작성 중인 지문을 보관한다. 빈 글이면 지운다."""
+
+    def _run() -> str:
+        write_draft(text)
+        return _ok(None)
 
     return _safe(_run)
 

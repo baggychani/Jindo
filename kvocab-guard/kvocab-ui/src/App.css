@@ -190,8 +190,6 @@ button.solid:disabled {background:var(--blue-soft); color:#506492; opacity:1;}
 .setting .outline {background:var(--blue-wash); border-color:var(--edge); color:var(--blue-ink);}
 .setting .outline:enabled:hover {background:var(--blue-soft); border-color:var(--blue);}
 .setting progress {display:block; margin-top:10px; accent-color:var(--blue);}
-.update-ready {display:flex; gap:8px; align-items:center; margin-bottom:10px; padding:6px 12px; border-radius:8px; background:var(--cream); color:var(--ink);}
-.update-ready button {margin-left:auto; color:inherit;}
 @media(max-width:1120px){
   :root {--pad:12px;}
   .tools {padding:0 14px;}

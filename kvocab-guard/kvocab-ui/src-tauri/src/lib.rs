@@ -50,7 +50,18 @@ async fn kvocab_rpc(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // 업데이트는 창 하나가 닫히면 설치되므로 배포판은 창을 하나만 연다.
+    // 개발용 창과 별도 데이터로 여는 시험용 창은 배포판과 함께 켤 수 있다.
+    if !cfg!(debug_assertions) && std::env::var_os("KVOCAB_DATA_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+    builder
         .manage(Engine::default())
         .invoke_handler(tauri::generate_handler![kvocab_rpc])
         .build(tauri::generate_context!())

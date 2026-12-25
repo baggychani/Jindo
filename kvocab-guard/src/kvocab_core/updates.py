@@ -46,7 +46,7 @@ def _prune_downloads() -> None:
                 if entry.name.startswith(".kvocab-") and entry.resolve() == entry and entry.is_dir():
                     (entry / "download.part").unlink(missing_ok=True)
                     entry.rmdir()
-                if entry.name == "KVocabUpdate.exe" or entry.name.startswith("KVocabGuard"):
+                if entry.name == "KVocabUpdate.exe" or entry.name in {"Jindo-Setup.exe", "Jindo-portable.zip"}:
                     entry.unlink(missing_ok=True)
             marker.unlink()
             folder.rmdir()
@@ -59,6 +59,7 @@ class Progress:
     mode: str
     phase: str = "idle"
     version: str = ""
+    summary: str = ""
     received: int = 0
     total: int = 0
     error: str = ""
@@ -97,6 +98,7 @@ class Updater:
                 self.release = release
                 if release:
                     self.state.version = release.version
+                    self.state.summary = release.summary
                     self.state.total = release.size
                     self.state.phase = "available"
                 else:

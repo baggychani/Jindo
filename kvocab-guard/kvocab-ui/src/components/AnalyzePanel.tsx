@@ -9,6 +9,8 @@ interface Props {
   lesson: string;
   morph: boolean;
   revision: number;
+  initialText: string;
+  onText: (value: string) => void;
   setBusy: (value: boolean) => void;
   onLookup: (lemma: string) => void;
 }
@@ -32,8 +34,8 @@ function overlay(text: string, issues: Issue[], selected?: Issue) {
   return parts;
 }
 
-export default function AnalyzePanel({level, lesson, morph, revision, setBusy, onLookup}: Props) {
-  const [text, setText] = useState('');
+export default function AnalyzePanel({level, lesson, morph, revision, initialText, onText, setBusy, onLookup}: Props) {
+  const [text, setText] = useState(initialText);
   const [fileName, setFileName] = useState('');
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [filter, setFilter] = useState<Filter>('review');
@@ -59,6 +61,7 @@ export default function AnalyzePanel({level, lesson, morph, revision, setBusy, o
     select(undefined);
     setNotice('');
   }
+  useLayoutEffect(() => onText(text), [text]);
   useLayoutEffect(reset, [level, lesson, morph, revision]);
   useLayoutEffect(() => {
     const box = editor.current!;

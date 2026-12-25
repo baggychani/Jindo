@@ -11,6 +11,8 @@ export interface Settings {
   last_target_level: string;
   last_target_lesson: string;
   version: string;
+  updated_from: string;
+  draft: string;
 }
 
 async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -29,6 +31,7 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
 export type UpdateState = {
   phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
   version: string;
+  summary: string;
   received: number;
   total: number;
   error: string;
@@ -59,6 +62,8 @@ export const api = {
   reload: () => rpc<Settings>(isTauri() ? 'reload_engine' : 'init'),
   catalog: () => rpc<Catalog>('list_levels_and_lessons'),
   saveTarget: (level: string, lesson: string) => rpc('save_target', { level, lesson }),
+  saveDraft: (text: string) => rpc('save_draft', { text }),
+  ackVersion: () => rpc('ack_version'),
   analyze: (request: AnalyzeRequest) => rpc<AnalyzeResult>('analyze_text', {
     request_json: JSON.stringify(request),
   }),

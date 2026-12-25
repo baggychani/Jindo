@@ -25,6 +25,7 @@ CONFIG_PATH = ROOT / "src" / "kvocab_core" / "config.py"
 PYPROJECT_PATH = ROOT / "pyproject.toml"
 INFO_PATH = ROOT / "release" / "info.txt"
 ISS_PATH = ROOT / "KVocabGuard.iss"
+WHATS_NEW_PATH = ROOT / "kvocab-ui" / "src" / "whats-new.json"
 TAURI_PATH = ROOT / "kvocab-ui" / "src-tauri" / "tauri.conf.json"
 
 _VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
@@ -150,6 +151,14 @@ def read_info_version() -> str:
     return m.group(1)
 
 
+def read_notes_version() -> str:
+    """맨 위 항목이 이번 버전이다. 바뀐 점을 적지 않은 채 배포하지 않는다."""
+    latest = json.loads(WHATS_NEW_PATH.read_text(encoding="utf-8"))[0]
+    if not latest["items"] or not all(i["title"] and i["text"] for i in latest["items"]):
+        _fail(f"{WHATS_NEW_PATH} 에 {latest['version']} 버전의 바뀐 점을 적어 주세요.")
+    return latest["version"]
+
+
 def sync_all(version: str) -> None:
     parse_version_tuple(version)
     if version != read_config_version():
@@ -171,6 +180,7 @@ def check_all() -> None:
         "pyproject.toml": read_pyproject_version(),
         "release/info.txt": read_info_version(),
         "KVocabGuard.iss": read_iss_version(),
+        "whats-new.json": read_notes_version(),
         "tauri.conf.json": json.loads(TAURI_PATH.read_text(encoding="utf-8")).get("version"),
     }
     bad = {k: v for k, v in versions.items() if v != expected}
