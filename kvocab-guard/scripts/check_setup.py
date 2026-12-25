@@ -57,9 +57,12 @@ def registered(root) -> dict | None:
         return None
 
 
-def install(setup: Path) -> None:
-    code = subprocess.run([str(setup), *QUIET], timeout=300).returncode
-    check(code == 0, f"{setup.name} 설치 (종료 코드 {code})")
+def install(setup: Path, expected: int = 0) -> None:
+    log = Path(tempfile.mkdtemp()) / "setup.log"
+    code = subprocess.run([str(setup), *QUIET, f"/LOG={log}"], timeout=300).returncode
+    if code != expected:
+        print(log.read_text(encoding="utf-8-sig", errors="replace")[-6000:], flush=True)
+    check(code == expected, f"{setup.name} 실행 결과 {code}")
 
 
 def processes(image: str) -> list[int]:
@@ -179,6 +182,11 @@ def main() -> None:
     install(args.legacy.resolve())
     legacy = registered(winreg.HKEY_LOCAL_MACHINE)
     check(legacy, "예전 방식은 모든 사용자용으로 설치됨")
+    with subprocess.Popen([str(Path(legacy["InstallLocation"]) / APP)]):
+        wait_until(lambda: processes("kvocab-sidecar.exe"), "예전 버전의 창 실행")
+        install(args.setup.resolve(), expected=7)  # 창을 닫아 달라고 안내하고 멈춘다.
+        check(registered(winreg.HKEY_LOCAL_MACHINE), "창이 열려 있으면 예전 버전을 건드리지 않음")
+        stop_app()
     install(args.setup.resolve())
     check(not registered(winreg.HKEY_LOCAL_MACHINE), "예전 설치판이 제거됨")
     check(not (Path(legacy["InstallLocation"]) / APP).exists(), "예전 프로그램 파일이 남지 않음")

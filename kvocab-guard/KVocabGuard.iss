@@ -70,6 +70,20 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 const
   OldKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A1B-4D5E-6F70-8A9B-0C1D2E3F4A5B}_is1';
 
+// 설치 프로그램의 창도 앱과 제목이 같을 수 있어 창 제목 대신 실행 파일로 찾는다.
+function AppIsRunning: Boolean;
+var
+  Service: Variant;
+begin
+  Result := False;
+  try
+    Service := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('', 'root\CIMV2');
+    Result := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "{#MyAppExeName}"').Count > 0;
+  except
+    Log('실행 중인 앱을 확인하지 못했습니다. ' + GetExceptionMessage);
+  end;
+end;
+
 // 예전 설치판은 모든 사용자용 폴더에 설치됐다. 두 벌이 남지 않도록 먼저 제거한다.
 // 어휘와 허용어는 사용자 폴더에 따로 있어서 지워지지 않는다.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -84,13 +98,15 @@ begin
   Uninstaller := RemoveQuotes(Uninstaller);
   if not FileExists(Uninstaller) then
     Exit;
-  if FindWindowByWindowName('{#MyAppName}') <> 0 then
+  if AppIsRunning then
   begin
     Result := '열려 있는 진도 창을 닫고 다시 시도해 주세요.';
     Exit;
   end;
   if ShellExec('runas', Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
     SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Log(Format('예전 제거 프로그램의 종료 코드 %d', [Code]));
     // 제거 프로그램은 임시 복사본으로 옮겨 실행되므로 등록 정보가 사라질 때까지 기다린다.
     for I := 1 to 240 do
     begin
@@ -98,5 +114,7 @@ begin
         Exit;
       Sleep(250);
     end;
+  end else
+    Log('예전 제거 프로그램을 실행하지 못했습니다. ' + SysErrorMessage(Code));
   Result := '예전에 설치한 진도를 제거하지 못했습니다. Windows 설정의 앱 목록에서 제거한 뒤 다시 설치해 주세요.';
 end;
