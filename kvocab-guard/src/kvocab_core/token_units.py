@@ -9,6 +9,9 @@ from kvocab_core.normalization import normalize_key
 # 조사·어미·기호 — 판정 스트림에서 제외
 _SKIP_POS = ("E", "SF", "SP", "SE", "SO", "SW", "SB", "SS", "XPN", "UN", "W", "Z")
 
+# 접두사(XPN)와 합쳐 한 단어로 보는 품사
+_PREFIXABLE_POS = frozenset({"NNG", "NNP", "XR"})
+
 # 인사·관용 — 교재 외로 단독 경고하지 않음
 _SKIP_GREETING_LEMMAS = frozenset({"안녕하다", "감사하다", "고맙다", "반갑다"})
 
@@ -59,6 +62,22 @@ def build_match_segments(tokens: list[MorphToken]) -> list[MatchSegment]:
     i, n = 0, len(tokens)
     while i < n:
         tok = tokens[i]
+
+        # 접두사 + 명사/어근은 한 단어로 본다: 불/XPN + 평등/NNG -> 불평등.
+        # 접두사를 버리면 "불평등한"이 반대말 "평등하다"로 판정된다.
+        if tok.pos == "XPN" and i + 1 < n:
+            base = tokens[i + 1]
+            if base.pos in _PREFIXABLE_POS and base.start == tok.end:
+                segs.append(
+                    MatchSegment(
+                        tok.surface + base.surface,
+                        tok.surface + base.lemma,
+                        tok.start,
+                        base.end,
+                    )
+                )
+                i += 2
+                continue
 
         if _skip_pos(tok.pos):
             i += 1
