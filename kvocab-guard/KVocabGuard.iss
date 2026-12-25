@@ -73,12 +73,14 @@ const
 // 설치 프로그램의 창도 앱과 제목이 같을 수 있어 창 제목 대신 실행 파일로 찾는다.
 function AppIsRunning: Boolean;
 var
-  Service: Variant;
+  Locator, Service, Items: Variant;
 begin
   Result := False;
   try
-    Service := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('', 'root\CIMV2');
-    Result := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "{#MyAppExeName}"').Count > 0;
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('', 'root\CIMV2');
+    Items := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "{#MyAppExeName}"');
+    Result := Items.Count > 0;
   except
     Log('실행 중인 앱을 확인하지 못했습니다. ' + GetExceptionMessage);
   end;
