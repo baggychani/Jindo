@@ -337,3 +337,21 @@ def test_no_substring_bang_hak(analyzer):
     issues = _analyze(analyzer, "방학이 시작됐어요.", "9-2")
     before = [i for i in issues if i.surface == "방" and i.status == IssueStatus.before_introduced]
     assert not before
+
+
+def test_prefixed_word_is_not_reported_as_its_base(analyzer):
+    from kvocab_core.analyzer import invalidate_lexeme_index
+
+    invalidate_lexeme_index()
+    with analyzer() as session:
+        result = Analyzer(session).analyze(
+            AnalyzeRequest(
+                text="불평등한 사회예요. 불친절한 가게예요. 재검토한 결과예요.",
+                target_level="2A",
+                target_lesson="1-1",
+            )
+        )
+    by_surface = {i.surface: i.lemma for i in result.issues + result.allowed}
+    assert by_surface.get("불평등한") == "불평등하다"
+    assert by_surface.get("불친절한") == "불친절하다"
+    assert by_surface.get("재검토한") == "재검토하다"

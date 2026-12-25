@@ -52,7 +52,9 @@ class KiwiMorphAnalyzer:
         from kiwipiepy import Kiwi
 
         # 스레드당 1코어: 앱 쪽에서 문장 단위 병렬을 담당한다.
-        self._kiwi = Kiwi(num_workers=1)
+        # cong-global: 기본 모델은 "채용하다 수정하다 보강하다"의 보강하다를
+        # 보/VX + 강하다로 쪼갠다. 먼 문맥까지 보는 이 모델은 바르게 분석한다.
+        self._kiwi = Kiwi(num_workers=1, model_type="cong-global")
 
     def analyze(self, text: str) -> list[MorphToken]:
         tokens: list[MorphToken] = []
